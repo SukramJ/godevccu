@@ -375,7 +375,7 @@ inactivity timeout is 30 minutes.
 m := v.Session()
 id := m.Login("Admin", "secret")          // "" on failed login
 ok := m.Validate(id)                      // touch + valid
-new := m.Renew(id)                        // returns a fresh id
+same := m.Renew(id)                       // extends the session; the id stays
 m.Logout(id)
 ```
 
@@ -509,6 +509,7 @@ Implemented namespaces / methods:
 | `Channel`   | `setName`, `hasProgramIds`                                              |
 | `Program`   | `getAll`, `execute`, `setActive`                                        |
 | `SysVar`    | `getAll`, `getValueByName`, `setBool`, `setFloat`, `setString`, `deleteSysVarByName` |
+| `ValueChange` | `subscribe`, `poll`, `getValues`, `unsubscribe` (see below; `Config.DisableValueChange` leaves them out) |
 | `Room`      | `getAll`, `listAll`                                                     |
 | `Subsection`| `getAll`                                                                |
 | `ReGa`      | `runScript`                                                             |
@@ -522,6 +523,80 @@ Additional HTTP endpoints:
 
 The response envelope follows the CCU convention (`jsonrpc:"1.1"`,
 both `result` *and* `error` always present).
+
+### ValueChange (long polling of system variable values)
+
+`ValueChange.subscribe`, `poll`, `getValues` and `unsubscribe` let a
+client wait for system variable value changes instead of polling
+`SysVar.getAll`. On a CCU they arrived with OpenCCU-Base 29a8db15
+(PR #456; the ReGaHss build R1.00.0388.0279 they need came with
+PR #461) and are in no OpenCCU release yet.
+godevccu serves them by default; `Config.DisableValueChange` (CLI
+`-value-change=false`) leaves them out of the method table and of
+`system.listMethods`, so a call answers like any unknown method — a
+CCU whose firmware predates them.
+
+Argument checks, error codes and value typing follow the firmware's
+`src/webui/www/api/methods/valuechange/common.tcl`; the rest was
+measured on a CCU 3.89.14.20261204 with ReGaHss R1.00.0388.0279.
+
+| Method | Answer |
+|---|---|
+| `subscribe` (`ids`, `maxWait`, `minWait`, all optional) | `{"client": "<digits>"}` |
+| `poll` (`client`) | `{"changes": [{"id": "2001", "time": "2026-12-04 15:55:20", "value": 21.5}], "lost": 0}` |
+| `getValues` (`client`, optional `ids`) | as `poll`, without `time`, `lost` 0 |
+| `unsubscribe` (`client`) | `true` for a live client, `false` for one that had expired |
+
+Measured on the CCU, or read from the firmware source where noted, and
+modelled the same way:
+
+- `ids` is a comma/whitespace separated string or an array; each token
+  is a number or `sysvars`, the default. Anything else is
+  `406 invalid argument (ids: <token>)`; a value without any token is
+  `406 invalid argument (ids)` (splitting and the no-token case read
+  from `common.tcl`).
+- `maxWait` defaults to 30000 ms and is clamped to 60000 (clamp
+  measured); `minWait` defaults to 0 and is clamped to `maxWait`.
+  Digit strings are accepted (measured); anything else is
+  `406 invalid argument (<name>: <value>)` (read from `common.tcl`).
+- At most 16 clients exist at once, across all sessions; the 17th
+  subscribe is `409 no free client`.
+- A client belongs to the session that subscribed it. Another session,
+  an unsubscribed and an expired client are `404 unknown client`.
+- An empty poll returns after `maxWait`. A change wakes it; `minWait`
+  then collects further changes, counted from the first change — or
+  from the start of the poll when changes were already waiting — and
+  never past the `maxWait` deadline.
+- Writing the same value again is a change; rapid changes are all
+  delivered in order.
+- A client keeps 499 changes between polls; on overflow the oldest are
+  dropped and counted in `lost`.
+- A second poll on the same client ends the first with an empty
+  answer. Unsubscribing ends a waiting poll with 404.
+- A poll whose HTTP request was abandoned still runs to its end and
+  consumes the changes that arrive before then, unless a new poll is
+  already waiting; the next poll is empty with `lost` 0.
+- Creating (without setting a value), renaming or deleting a variable
+  is not a change. A variable created after subscribe is reported once
+  its value is set.
+- `getValues` does not keep a client alive, and its order is not by id.
+- Values: a logic or alarm variable as a JSON bool, a number or a list
+  index as a JSON number, anything else as a string. `time` is local
+  time without a zone.
+- The methods are level `USER`; `system.listMethods` reports the INFO
+  texts of the firmware's `methods.conf` (both read from the source).
+
+Simulator choices, where the CCU was not measured:
+
+- Expiry: the CCU drops a client that does not poll for roughly twice
+  its `maxWait` (measured: alive at 2.5×, gone at 5×). godevccu drops
+  it after exactly `max(2 × maxWait, 2 s)` — stricter on purpose.
+- `ids: []` is accepted like on the CCU and means `sysvars` here; what
+  it subscribes on a CCU is not measured.
+- Only system variables are objects: device datapoints have no ReGa ids
+  in the simulator.
+- `getValues` answers in the hub's own order.
+- Changing an enum's value list (`SysVar.setEnum`) is not a change.
 
 ---
 
@@ -604,6 +679,7 @@ type Config struct {
     EnableLogic   bool             // enable the device behaviour simulators
     LogicConfig   LogicConfig      // Defaults: 5 s / 60 s
     Logger        *slog.Logger     // Default: slog.Default()
+    DisableValueChange bool        // leave out ValueChange.*; default false = served
 }
 ```
 

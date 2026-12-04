@@ -70,6 +70,11 @@ type Config struct {
 	// until [VirtualCCU.SetReady](true) is called. Models an add-on co-started
 	// with a (re)booting CCU. Defaults to false (immediately ready).
 	StartNotReady bool
+	// DisableValueChange leaves out the ValueChange.* JSON-RPC methods
+	// (long polling of system variable values), so system.listMethods
+	// does not list them and a call answers like any unknown method —
+	// a CCU whose firmware predates them. The zero value serves them.
+	DisableValueChange bool
 	// Realism opts into the behaviours where a real CCU differs from
 	// pydevccu. The zero value keeps the established pydevccu-shaped
 	// behaviour; see [Realism] and [RealismCCU].
@@ -374,6 +379,7 @@ func (v *VirtualCCU) Start() error {
 		handlers := jsonrpc.NewHandlers(v.state, v.session, rpcFns, v.rega, v.cfg.XMLRPCPort)
 		handlers.RealisticSchema = v.cfg.Realism.JSONSchema
 		handlers.RegaIDs = v.cfg.Realism.RegaIDs
+		handlers.DisableValueChange = v.cfg.DisableValueChange
 		if v.cfg.Realism.RegaIDs {
 			// Assign the ids up front, in catalogue order. They were
 			// assigned lazily, on the first call that reported one, so a

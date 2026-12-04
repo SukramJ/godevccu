@@ -250,6 +250,14 @@ func TestSessionRenew(t *testing.T) {
 	if r2.Error != nil {
 		t.Fatalf("renew error: %v", r2.Error)
 	}
+	if r2.Result != true {
+		t.Fatalf("renew result = %v, want true", r2.Result)
+	}
+	// The id stays usable after the renewal.
+	r3 := callTo(t, base, "Interface.ping", map[string]any{"_session_id_": sid, "interface": "HmIP-RF"}, 3)
+	if r3.Error != nil {
+		t.Fatalf("call with the renewed id failed: %v", r3.Error)
+	}
 }
 
 func TestSessionRenewInvalid(t *testing.T) {

@@ -18,3 +18,12 @@ func TestExtensionMethodsAreNotInTheCatalogue(t *testing.T) {
 		}
 	}
 }
+
+// A CCU method the catalogue gains must take the catalogue's entry.
+func TestNightlyMethodsAreNotInTheCatalogue(t *testing.T) {
+	for name := range nightlyMethods {
+		if _, ok := jsonrpc.Lookup(name); ok {
+			t.Errorf("%s is in go-hmrpc's catalogue; drop it from nightlyMethods", name)
+		}
+	}
+}

@@ -6,6 +6,7 @@ package jsonrpc
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"sukramj.dev/godevccu/internal/rega"
 	"sukramj.dev/godevccu/internal/session"
 	"sukramj.dev/godevccu/internal/state"
+	"sukramj.dev/godevccu/internal/valuechange"
 )
 
 // HandlerFunc is the signature of a JSON-RPC method handler.
@@ -46,6 +48,14 @@ type Handlers struct {
 	// see virtualccu.Realism.RegaIDs.
 	RegaIDs bool
 
+	// ValueChange backs the ValueChange.* methods.
+	ValueChange *valuechange.Hub
+
+	// DisableValueChange leaves the ValueChange.* methods out, the way a
+	// CCU without them answers; see virtualccu.Config.DisableValueChange.
+	// Set it before NewServer, which reads the method table once.
+	DisableValueChange bool
+
 	// httpsRedirect backs CCU.getHttpsRedirectEnabled.
 	httpsRedirect atomic.Bool
 }
@@ -65,17 +75,30 @@ func (h *Handlers) SetHTTPSRedirect(enabled bool) { h.httpsRedirect.Store(enable
 
 // NewHandlers builds a Handlers instance.
 func NewHandlers(stateMgr *state.Manager, sess *session.Manager, rpc *ccu.RPCFunctions, regaEng *rega.Engine, xmlRPCPort int) *Handlers {
-	return &Handlers{
+	h := &Handlers{
 		State:      stateMgr,
 		Session:    sess,
 		RPC:        rpc,
 		ReGa:       regaEng,
 		XMLRPCPort: xmlRPCPort,
 	}
+	if stateMgr != nil {
+		h.ValueChange = valuechange.New(stateMgr.SystemVariables)
+		stateMgr.RegisterSysVarCallback(h.ValueChange.OnSysVarChange)
+	}
+	return h
 }
 
 // Methods returns the method-name → handler map.
 func (h *Handlers) Methods() map[string]HandlerFunc {
+	methods := h.baseMethods()
+	if h.ValueChange != nil && !h.DisableValueChange {
+		maps.Copy(methods, h.valueChangeMethods())
+	}
+	return methods
+}
+
+func (h *Handlers) baseMethods() map[string]HandlerFunc {
 	return map[string]HandlerFunc{
 		// Session
 		"Session.login":  h.sessionLogin,
@@ -1098,11 +1121,9 @@ func (h *Handlers) sysvarSetEnum(_ context.Context, params map[string]any) (any,
 	if name == "" {
 		return nil, ErrParams("Missing name parameter")
 	}
-	sv, ok := h.State.SystemVariable(name)
-	if !ok {
+	if !h.State.SetSystemVariableValueList(name, valueList) {
 		return -1, nil
 	}
-	sv.ValueList = valueList
 	return valueList, nil
 }
 

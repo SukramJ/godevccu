@@ -9,6 +9,30 @@ is excluded from the stability promise.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-04
+
+### Added
+
+- JSON-RPC `ValueChange.subscribe`, `poll`, `getValues` and
+  `unsubscribe`: long polling of system variable value changes, as
+  OpenCCU-Base 29a8db15 (not yet in an OpenCCU release) offers them.
+  Shapes, error codes (404/406/409), the 16-client limit, the 499-change
+  buffer with `lost`, session binding and the poll timing follow a
+  measurement on a CCU 3.89.14.20261204 with ReGaHss R1.00.0388.0279; the expiry rule is a
+  stricter simulator choice. Served by default;
+  `Config.DisableValueChange` (CLI `-value-change=false`) leaves them
+  out, as on a CCU without them. See `DOCUMENTATION.md`.
+- Error codes a handler raises as CCU codes pass through both error
+  models unchanged.
+
+### Fixed
+
+- `SysVar.setEnum` stores the new value list; it only echoed it back.
+- **Default behaviour change:** `Session.renew` keeps the session id
+  (and touches the session); it minted a new id and dropped the old one
+  while answering `true`, so a client went on with a dead id. On a CCU,
+  a ValueChange client stayed usable after `Session.renew`.
+
 ## [0.14.0] - 2026-12-04
 
 ### Changed

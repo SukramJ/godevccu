@@ -138,6 +138,9 @@ func (s *Server) Start() error {
 		return errors.New("jsonrpc: server already running")
 	}
 	mux := s.routes()
+	if s.handlers != nil && s.handlers.ValueChange != nil {
+		s.handlers.ValueChange.Open()
+	}
 
 	ln, err := net.Listen("tcp", s.addr)
 	if err != nil {
@@ -171,6 +174,10 @@ func (s *Server) Stop() error {
 	s.listener = nil
 	s.mu.Unlock()
 
+	// A waiting ValueChange.poll would hold Shutdown for its maxWait.
+	if s.handlers != nil && s.handlers.ValueChange != nil {
+		s.handlers.ValueChange.Close()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return srv.Shutdown(ctx)

@@ -4,6 +4,7 @@
 package state_test
 
 import (
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -74,13 +75,51 @@ func TestSysVarCallback(t *testing.T) {
 	m.AddSystemVariable("Presence", "BOOL", false, state.AddSystemVariableOpts{})
 
 	var fired atomic.Int32
-	m.RegisterSysVarCallback(func(_ string, _ any) { fired.Add(1) })
+	var mu sync.Mutex
+	var seen []state.SystemVariable
+	m.RegisterSysVarCallback(func(sv state.SystemVariable) {
+		fired.Add(1)
+		mu.Lock()
+		seen = append(seen, sv)
+		mu.Unlock()
+	})
 
 	m.SetSystemVariable("Presence", true)
 	m.SetSystemVariable("Presence", false)
 
 	if got := fired.Load(); got != 2 {
 		t.Fatalf("callback fired %d times, want 2", got)
+	}
+	want, _ := m.SystemVariable("Presence")
+	for i, sv := range seen {
+		if sv.ID != want.ID || sv.Name != "Presence" || sv.VarType != "BOOL" {
+			t.Fatalf("callback %d got %+v, want id %d name Presence type BOOL", i, sv, want.ID)
+		}
+	}
+	if seen[0].Value != true || seen[1].Value != false {
+		t.Fatalf("callback values = %v, %v, want true, false", seen[0].Value, seen[1].Value)
+	}
+}
+
+func TestSysVarCallbackNotFiredOnStructureChange(t *testing.T) {
+	m := state.New(hmconst.BackendModeOpenCCU, "TEST0001")
+	var fired atomic.Int32
+	m.RegisterSysVarCallback(func(state.SystemVariable) { fired.Add(1) })
+
+	m.AddSystemVariable("Mode", "ENUM", 0, state.AddSystemVariableOpts{})
+	if !m.SetSystemVariableValueList("Mode", "a;b;c") {
+		t.Fatal("SetSystemVariableValueList returned false")
+	}
+	if m.SetSystemVariableValueList("Missing", "x") {
+		t.Fatal("SetSystemVariableValueList on a missing sysvar returned true")
+	}
+	got, _ := m.SystemVariable("Mode")
+	if got.ValueList != "a;b;c" {
+		t.Fatalf("value list = %q, want a;b;c", got.ValueList)
+	}
+	m.DeleteSystemVariable("Mode")
+	if n := fired.Load(); n != 0 {
+		t.Fatalf("callback fired %d times on add/value list/delete, want 0", n)
 	}
 }
 

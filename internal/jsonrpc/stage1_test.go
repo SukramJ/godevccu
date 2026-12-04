@@ -146,6 +146,15 @@ func TestSysVarCreateEnumAndSetEnum(t *testing.T) {
 	if set.Result != "Aus;Ein" {
 		t.Errorf("setEnum = %v, want the echoed list", set.Result)
 	}
+	// The new list is stored, not only echoed.
+	got = call(t, baseURL, "SysVar.get", map[string]any{"id": rec["id"]})
+	detail = got.Result.(map[string]any)
+	if detail["valueList"] != "Aus;Ein" {
+		t.Errorf("valueList after setEnum = %v, want Aus;Ein", detail["valueList"])
+	}
+	if r := call(t, baseURL, "SysVar.setEnum", map[string]any{"name": "Fehlt", "valueList": "a"}); r.Result != -1.0 {
+		t.Errorf("setEnum on a missing variable = %v, want -1", r.Result)
+	}
 }
 
 func TestSysVarCreateRejectsDuplicate(t *testing.T) {

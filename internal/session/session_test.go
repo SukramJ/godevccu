@@ -32,18 +32,21 @@ func TestLoginLogout(t *testing.T) {
 	}
 }
 
-func TestRenewIssuesNewID(t *testing.T) {
-	m := session.New("Admin", "secret", time.Minute, true)
+func TestRenewKeepsID(t *testing.T) {
+	m := session.New("Admin", "secret", 50*time.Millisecond, true)
 	id := m.Login("Admin", "secret")
-	new := m.Renew(id)
-	if new == "" || new == id {
-		t.Fatalf("renew returned %q (old %q)", new, id)
+	time.Sleep(30 * time.Millisecond)
+	if got := m.Renew(id); got != id {
+		t.Fatalf("renew returned %q, want the same id %q", got, id)
 	}
-	if m.Validate(id) {
-		t.Fatal("old id should be invalidated")
+	if m.ActiveCount() != 1 {
+		t.Fatalf("ActiveCount after renew = %d, want 1", m.ActiveCount())
 	}
-	if !m.Validate(new) {
-		t.Fatal("new id should be valid")
+	// Renew touched the session: 30 ms after it, the 50 ms timeout
+	// counted from login has passed, but the session is still live.
+	time.Sleep(30 * time.Millisecond)
+	if !m.Validate(id) {
+		t.Fatal("session should still be valid after renew")
 	}
 }
 
