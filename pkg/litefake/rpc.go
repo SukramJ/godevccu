@@ -15,6 +15,8 @@ import (
 	"time"
 	"unicode"
 
+	"sukramj.dev/go-hmrpc/occulited"
+
 	hmrpc "sukramj.dev/go-hmrpc"
 	"sukramj.dev/go-hmrpc/value"
 	"sukramj.dev/go-hmrpc/xmlrpc"
@@ -45,7 +47,7 @@ type interfaceInfo struct {
 // handleInterfaces answers GET /api/rpc/v1/interfaces, sorted by name.
 // running is false only for an interface marked down.
 func (f *Fake) handleInterfaces(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := f.authorize(w, r, scopeRPCRead, true); !ok {
+	if _, _, ok := f.authorize(w, r, occulited.ScopeRPCRead, true); !ok {
 		return
 	}
 	names := f.interfaceNames()
@@ -76,29 +78,29 @@ func methodTier(method string, params []value.Value) string {
 		"clientServerInitialized", "refreshDeployedDeviceFirmwareList",
 		"getRFLGWInfoLED", "getParamsetsInfo", "listAllDevices",
 		"getBackgroundBackupState", "getCurrentDutyCycle":
-		return scopeRPCRead
+		return occulited.ScopeRPCRead
 	case "logLevel":
 		if len(params) == 0 {
-			return scopeRPCRead
+			return occulited.ScopeRPCRead
 		}
-		return scopeRPCConfigure
+		return occulited.ScopeRPCConfigure
 	case "setValue":
-		return scopeRPCOperate
+		return occulited.ScopeRPCOperate
 	case "putParamset":
 		if len(params) > 1 {
 			if key, err := value.AsString(params[1]); err == nil && strings.EqualFold(key, "VALUES") {
-				return scopeRPCOperate
+				return occulited.ScopeRPCOperate
 			}
 		}
-		return scopeRPCConfigure
+		return occulited.ScopeRPCConfigure
 	case "setInstallMode", "addLink", "removeLink", "setLinkInfo", "setMetadata",
 		"deleteMetadata", "setBidcosInterface", "setTeam", "addDevice",
 		"activateLinkParamset", "reportValueUsage", "abortDeleteDevice",
 		"setRFLGWInfoLED", "setInterfaceClock", "addVirtualDevice",
 		"setMasterValue", "determineParameter", "searchDevices", "setTempKey":
-		return scopeRPCConfigure
+		return occulited.ScopeRPCConfigure
 	default:
-		return scopeRPCAdmin
+		return occulited.ScopeRPCAdmin
 	}
 }
 
@@ -147,14 +149,14 @@ func unpackCalls(call *xmlrpc.MethodCall) []innerCall {
 // forward to the interface process. An interface that is marked down or
 // does not answer yields 503 {"error":"down"}, JSON rather than a fault.
 func (f *Fake) handleXMLRPC(w http.ResponseWriter, r *http.Request) {
-	who, _, ok := f.authorize(w, r, scopeRPCRead, true)
+	who, _, ok := f.authorize(w, r, occulited.ScopeRPCRead, true)
 	if !ok {
 		return
 	}
 	iface := r.PathValue("iface")
 	st, known := f.ifaceSnapshot(iface)
 	if !known {
-		writeError(w, http.StatusNotFound, "unknown-interface", "no such interface: "+iface)
+		writeError(w, http.StatusNotFound, occulited.CodeUnknownInterface, "no such interface: "+iface)
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -485,7 +487,7 @@ const (
 // values, so a client that resumes the stream from it misses nothing
 // that happened after its seed. next is an opaque cursor.
 func (f *Fake) handleState(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := f.authorize(w, r, scopeRPCRead, true); !ok {
+	if _, _, ok := f.authorize(w, r, occulited.ScopeRPCRead, true); !ok {
 		return
 	}
 	boot, seq := f.ring.position()

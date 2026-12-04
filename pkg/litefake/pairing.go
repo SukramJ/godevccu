@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"sukramj.dev/go-hmrpc/occulited"
 )
 
 // Client pairing.
@@ -375,7 +377,7 @@ func (f *Fake) pairingAuth(w http.ResponseWriter, r *http.Request) *pairingReque
 	scheme, secret, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !strings.EqualFold(scheme, "Pairing") || secret != req.poll {
 		ps.mu.Unlock()
-		writeError(w, http.StatusForbidden, "forbidden", "wrong poll secret")
+		writeError(w, http.StatusForbidden, occulited.CodeForbidden, "wrong poll secret")
 		return nil
 	}
 	return req
@@ -484,7 +486,7 @@ type approveBody struct {
 // handlePairingApprove is the administrator's POST
 // /api/auth/v1/pairing/{id}/approve {code}.
 func (f *Fake) handlePairingApprove(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := f.authorize(w, r, "auth:admin", false); !ok {
+	if _, _, ok := f.authorize(w, r, occulited.ScopeAuthAdmin, false); !ok {
 		return
 	}
 	var body approveBody

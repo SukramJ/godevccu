@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 
+	"sukramj.dev/go-hmrpc/occulited"
+
 	"sukramj.dev/go-hmrpc/value"
 	"sukramj.dev/go-hmrpc/xmlrpc"
 )
@@ -44,13 +46,13 @@ func (f *Fake) handleParamsets(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such API path")
 		return
 	}
-	if _, _, ok := f.authorize(w, r, scopeRPCRead, false); !ok {
+	if _, _, ok := f.authorize(w, r, occulited.ScopeRPCRead, false); !ok {
 		return
 	}
 	iface := r.PathValue("iface")
 	st, known := f.ifaceSnapshot(iface)
 	if !known {
-		writeError(w, http.StatusNotFound, "unknown-interface", "no such interface: "+iface)
+		writeError(w, http.StatusNotFound, occulited.CodeUnknownInterface, "no such interface: "+iface)
 		return
 	}
 	var body paramsetsBody

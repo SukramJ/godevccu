@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"sukramj.dev/go-hmrpc/occulited"
+
 	"sukramj.dev/go-hmrpc/value"
 	"sukramj.dev/go-hmrpc/xmlrpc"
 )
@@ -171,7 +173,7 @@ func (s *sseWriter) frame(id, typ string, data []byte) error {
 // snapshots, and live messages with a heartbeat until the client goes,
 // the stream is dropped, it overflows, or its token is revoked.
 func (f *Fake) handleEvents(w http.ResponseWriter, r *http.Request) {
-	who, secret, ok := f.authorize(w, r, scopeRPCRead, true)
+	who, secret, ok := f.authorize(w, r, occulited.ScopeRPCRead, true)
 	if !ok {
 		return
 	}
@@ -237,7 +239,7 @@ func (f *Fake) handleEvents(w http.ResponseWriter, r *http.Request) {
 				_ = sw.frame(resyncID, typeResync, mustJSON(resyncData{Reason: resyncOverflow}))
 				return
 			}
-			if p, ok := f.resolve(secret); !ok || !hasScope(p.scopes, scopeRPCRead) {
+			if p, ok := f.resolve(secret); !ok || !hasScope(p.scopes, occulited.ScopeRPCRead) {
 				// Every heartbeat re-validates the credential; a revoked
 				// token ends the stream without a closing frame.
 				return

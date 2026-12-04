@@ -9,22 +9,14 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"slices"
 	"strings"
+
+	"sukramj.dev/go-hmrpc/occulited"
 )
 
 // DefaultToken is the API token a fake accepts when [Options.Tokens] is
 // nil. It holds the wildcard scope, so it passes every check.
 const DefaultToken = "olt_0123456789abcdef0123456789abcdef"
-
-// Scope names from the occulited auth API.
-const (
-	scopeAll          = "*"
-	scopeRPCRead      = "rpc:read"
-	scopeRPCOperate   = "rpc:operate"
-	scopeRPCConfigure = "rpc:configure"
-	scopeRPCAdmin     = "rpc:admin"
-)
 
 // tokenEntry is one API token as the box stores it: a name and the
 // scopes it was granted, unexpanded.
@@ -50,41 +42,11 @@ func tokenName(secret string) string {
 // in /api/auth/v1/state ("token:<name>").
 func TokenName(secret string) string { return tokenName(secret) }
 
-// implied lists the scopes a stored scope grants in addition to itself.
-// The table is already closed under implication, so one lookup suffices.
-func implied(scope string) []string {
-	switch scope {
-	case "meta:write":
-		return []string{"meta:read"}
-	case "system:write":
-		return []string{"system:read", "led"}
-	case "addons:write":
-		return []string{"system:read"}
-	case "auth:admin":
-		return []string{"self"}
-	case scopeRPCOperate:
-		return []string{scopeRPCRead}
-	case scopeRPCConfigure:
-		return []string{scopeRPCOperate, scopeRPCRead}
-	case scopeRPCAdmin:
-		return []string{scopeRPCConfigure, scopeRPCOperate, scopeRPCRead}
-	default:
-		return nil
-	}
-}
-
 // hasScope reports whether the stored scopes grant want, following the
 // implications. Checks expand; /api/auth/v1/state does not.
 func hasScope(stored []string, want string) bool {
-	for _, s := range stored {
-		if s == scopeAll || s == want {
-			return true
-		}
-		if slices.Contains(implied(s), want) {
-			return true
-		}
-	}
-	return false
+	set := occulited.ExpandScopes(stored)
+	return set[occulited.ScopeAll] || set[want]
 }
 
 // credential extracts the API token a request presents: a bearer token,
@@ -159,12 +121,12 @@ func (f *Fake) authorize(w http.ResponseWriter, r *http.Request, scope string, r
 				"credentials are not accepted in the query string here: use the Authorization header")
 			return principal{}, "", false
 		}
-		writeError(w, http.StatusUnauthorized, "unauthenticated", "login required")
+		writeError(w, http.StatusUnauthorized, occulited.CodeUnauthenticated, "login required")
 		return principal{}, "", false
 	}
 	if !hasScope(who.scopes, scope) {
 		writeJSON(w, http.StatusForbidden, forbiddenBody{
-			Error:   "forbidden",
+			Error:   occulited.CodeForbidden,
 			Message: "the scope " + scope + " is required",
 			Scope:   scope,
 		})
@@ -245,7 +207,7 @@ func DefaultAuthOffAccount() Account {
 		Role:      authOffRole,
 		Level:     authOffLevel,
 		AccountID: "litefake-auth-off",
-		Scopes:    []string{scopeAll},
+		Scopes:    []string{occulited.ScopeAll},
 	}
 }
 
@@ -386,7 +348,7 @@ func (f *Fake) handleLogout(w http.ResponseWriter, r *http.Request) {
 	sid := credential(r)
 	who, ok := f.resolve(sid)
 	if !ok || who.session == nil {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", "login required")
+		writeError(w, http.StatusUnauthorized, occulited.CodeUnauthenticated, "login required")
 		return
 	}
 	recordSubject(r, who.subject)
