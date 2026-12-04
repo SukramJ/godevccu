@@ -35,12 +35,18 @@ is excluded from the stability promise.
 
 ### Added
 
+- `VirtualCCU.SetDeviceFirmware(address, installed, available)` stages a
+  device's `FIRMWARE` and `AVAILABLE_FIRMWARE`, so a test can make a newer
+  firmware available (#52).
 - `internal/virtualccu` runs go-hmrpc's conformance checks against the
   simulated HmIP-RF and BidCos-RF processes. The methods godevccu lists
   beyond what the CCU's processes serve are declared there.
 
 ### Fixed
 
+- A simulated firmware update (lifecycle on) now moves the device's
+  `FIRMWARE` to its `AVAILABLE_FIRMWARE` when it reaches `UP_TO_DATE`; the
+  description and `listDevices` kept the old version before (#52).
 - With `Realism.BatchEvents` on the BIN-RPC (CUxD) transport, a batch of
   events went out as a `system.multicall` whose only sub-call was another
   `system.multicall`; it is now wrapped once.

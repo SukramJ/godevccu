@@ -235,6 +235,16 @@ func (v *VirtualCCU) SetDeviceUnreachable(address string, unreach bool) error {
 	return rpc.SetDeviceUnreachable(address, unreach)
 }
 
+// SetDeviceFirmware sets a device's FIRMWARE and AVAILABLE_FIRMWARE on the
+// interface that serves it; see [ccu.RPCFunctions.SetDeviceFirmware].
+func (v *VirtualCCU) SetDeviceFirmware(address, installed, available string) error {
+	rpc, err := v.rpcForAddress(address)
+	if err != nil {
+		return err
+	}
+	return rpc.SetDeviceFirmware(address, installed, available)
+}
+
 // rpcForAddress finds the interface that serves an address, preferring
 // the interface listeners over the main endpoint, whose catalogue is
 // the union.

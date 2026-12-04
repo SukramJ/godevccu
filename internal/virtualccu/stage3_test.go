@@ -195,6 +195,44 @@ func TestFirmwareUpdateWalksItsStates(t *testing.T) {
 	}
 }
 
+// TestFirmwareUpdateInstallsTheAvailableVersion pins that a finished
+// update moves FIRMWARE to AVAILABLE_FIRMWARE, in the description and in
+// listDevices, so a client re-reading them sees the new version.
+func TestFirmwareUpdateInstallsTheAvailableVersion(t *testing.T) {
+	v := startRealistic(t, func(cfg *virtualccu.Config) {
+		cfg.Realism.Lifecycle = true
+	})
+	rpc := v.RPC()
+	root := anyDevice(t, rpc)
+	if err := v.SetDeviceFirmware(root, "1.0.0", "1.2.0"); err != nil {
+		t.Fatalf("SetDeviceFirmware: %v", err)
+	}
+	if d, _ := rpc.GetDeviceDescription(root); d["FIRMWARE"] != "1.0.0" || d["AVAILABLE_FIRMWARE"] != "1.2.0" {
+		t.Fatalf("staged description = %v / %v", d["FIRMWARE"], d["AVAILABLE_FIRMWARE"])
+	}
+	if !rpc.InstallFirmware(root) {
+		t.Fatal("InstallFirmware reported failure")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if d, _ := rpc.GetDeviceDescription(root); d["FIRMWARE"] == "1.2.0" {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if d, _ := rpc.GetDeviceDescription(root); d["FIRMWARE"] != "1.2.0" {
+		t.Fatalf("FIRMWARE after the update = %v, want 1.2.0", d["FIRMWARE"])
+	}
+	for _, d := range rpc.ListDevices() {
+		if d["ADDRESS"] == root && d["FIRMWARE"] != "1.2.0" {
+			t.Errorf("listDevices FIRMWARE = %v, want 1.2.0", d["FIRMWARE"])
+		}
+	}
+	if err := v.SetDeviceFirmware("XXX0000000", "1", ""); err == nil {
+		t.Error("SetDeviceFirmware accepted an unknown device")
+	}
+}
+
 // ─────────────────────────────────────────────────────────────────
 // Fault catalogue
 // ─────────────────────────────────────────────────────────────────

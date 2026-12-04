@@ -49,7 +49,7 @@ switches everything on (except `ServiceMessagesFault`, see below).
 | `Discovery` | SSDP on UDP 1900 plus `/upnp/basic_dev.cgi`. |
 | `BasicAuth` | HTTP basic authentication (realm `theRealm`) on the XML-RPC surface for non-loopback callers. The web API is deliberately exempt — it authenticates by session, as on a CCU. Requires `AuthEnabled`. |
 | `BackupAPI` | `/api/backup/*` and a backup that actually reaches "completed". |
-| `Lifecycle` | Pairing counts down (`getInstallMode` reports the remainder) and a firmware update walks `FIRMWARE_UPDATE_STATE` through its progression. |
+| `Lifecycle` | Pairing counts down (`getInstallMode` reports the remainder) and a firmware update walks `FIRMWARE_UPDATE_STATE` through its progression and, at `UP_TO_DATE`, moves `FIRMWARE` to `AVAILABLE_FIRMWARE`; stage a newer version with `SetDeviceFirmware(address, installed, available)`. |
 | `Ramps` | An actuator move reports a travelling `ACTIVITY_STATE` first and the idle state after the travel time. The value itself still lands immediately. |
 | `FaultCodes` | The HomeMatic fault catalogue (−2 unknown device, −3 unknown paramset, −5 unknown parameter or invalid value) instead of answering everything with −1, which clients read as "retryable". |
 | `NormalizeData` | Completes the embedded descriptions while loading: missing parameter `ID`s, `UNIT: null` (which serialises as `<nil/>`), mistyped BOOL defaults, empty firmware fields. The fixtures stay untouched. |
