@@ -13,8 +13,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
-	"sukramj.dev/godevccu/internal/xmlrpc"
+	hmrpc "sukramj.dev/go-hmrpc"
+	"sukramj.dev/go-hmrpc/value"
+	"sukramj.dev/go-hmrpc/xmlrpc"
 )
 
 // Proxy limits and timings of the lite-rpc XML-RPC proxy.
@@ -61,7 +64,7 @@ func (f *Fake) handleInterfaces(w http.ResponseWriter, r *http.Request) {
 
 // methodTier returns the scope a method needs, from the lite-rpc tier
 // table. Every method not listed needs rpc:admin.
-func methodTier(method string, params []xmlrpc.Value) string {
+func methodTier(method string, params []value.Value) string {
 	switch method {
 	case "system.listMethods", "system.methodHelp", "system.methodSignature",
 		"listDevices", "getDeviceDescription", "getParamsetDescription",
@@ -83,7 +86,7 @@ func methodTier(method string, params []xmlrpc.Value) string {
 		return scopeRPCOperate
 	case "putParamset":
 		if len(params) > 1 {
-			if key, ok := xmlrpc.AsString(params[1]); ok && strings.EqualFold(key, "VALUES") {
+			if key, err := value.AsString(params[1]); err == nil && strings.EqualFold(key, "VALUES") {
 				return scopeRPCOperate
 			}
 		}
@@ -103,7 +106,7 @@ func methodTier(method string, params []xmlrpc.Value) string {
 // multicall unpacked.
 type innerCall struct {
 	method string
-	params []xmlrpc.Value
+	params []value.Value
 }
 
 // unpackCalls lists the invocations a request makes. A system.multicall
@@ -114,31 +117,27 @@ func unpackCalls(call *xmlrpc.MethodCall) []innerCall {
 	if call.Method != "system.multicall" || len(call.Params) != 1 {
 		return whole
 	}
-	arr, ok := xmlrpc.AsArray(call.Params[0])
-	if !ok {
+	arr, err := value.AsArray(call.Params[0])
+	if err != nil {
 		return whole
 	}
 	out := make([]innerCall, 0, len(arr))
 	for _, item := range arr {
-		s, ok := xmlrpc.AsStruct(item)
-		if !ok {
+		s, err := value.AsStruct(item)
+		if err != nil {
 			return whole
 		}
-		nameVal, ok := s.Get("methodName")
-		if !ok {
+		name, err := value.Field[value.String](s, "methodName")
+		if err != nil {
 			return whole
 		}
-		name, ok := xmlrpc.AsString(nameVal)
-		if !ok {
-			return whole
-		}
-		var params []xmlrpc.Value
+		var params []value.Value
 		if p, ok := s.Get("params"); ok {
-			if a, ok := xmlrpc.AsArray(p); ok {
+			if a, err := value.AsArray(p); err == nil {
 				params = a
 			}
 		}
-		out = append(out, innerCall{method: name, params: params})
+		out = append(out, innerCall{method: string(name), params: params})
 	}
 	return out
 }
@@ -211,7 +210,7 @@ func (f *Fake) handleXMLRPC(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(resp.Params) == 0 {
 		// A void answer becomes an empty string value.
-		resp.Params = []xmlrpc.Value{xmlrpc.StringValue("")}
+		resp.Params = []value.Value{value.String("")}
 	}
 	writeXMLRPC(w, &xmlrpc.MethodResponse{Params: resp.Params[:1]})
 }
@@ -299,10 +298,12 @@ const (
 
 // encodeLatin1Call encodes call as ISO-8859-1, turning every character
 // outside Latin-1 into a numeric character reference the way the box
-// re-encodes a UTF-8 request before forwarding it.
+// re-encodes a UTF-8 request before forwarding it. The XML-RPC encoder
+// writes ISO-8859-1 and refuses a rune above U+00FF, so such runes are
+// marked first and the markers rewritten in the encoded bytes.
 func encodeLatin1Call(call *xmlrpc.MethodCall) ([]byte, error) {
 	marked := false
-	params := make([]xmlrpc.Value, len(call.Params))
+	params := make([]value.Value, len(call.Params))
 	for i, p := range call.Params {
 		params[i] = markNonLatin1(p, &marked)
 	}
@@ -310,54 +311,26 @@ func encodeLatin1Call(call *xmlrpc.MethodCall) ([]byte, error) {
 	if err := xmlrpc.EncodeCall(&buf, &xmlrpc.MethodCall{Method: call.Method, Params: params}); err != nil {
 		return nil, err
 	}
-	payload := latin1Bytes(buf.Bytes())
 	if !marked {
-		return payload, nil
+		return buf.Bytes(), nil
 	}
-	return rewriteMarks(payload), nil
-}
-
-// latin1Declaration is the declaration of a Latin-1 forward, the
-// encoding the interface processes speak.
-const latin1Declaration = `<?xml version="1.0" encoding="ISO-8859-1"?>`
-
-// latin1Bytes re-encodes the encoder's UTF-8 output as ISO-8859-1.
-// godevccu's XML-RPC encoder writes UTF-8; the interface processes
-// speak Latin-1, so every rune up to U+00FF becomes its one Latin-1
-// byte. After markNonLatin1 no higher rune remains in a string carrier;
-// a straggler elsewhere is written as a numeric character reference,
-// as the box's re-encoder would. The declaration is rewritten to name
-// the encoding the bytes now are.
-func latin1Bytes(utf8XML []byte) []byte {
-	text := string(utf8XML)
-	if rest, ok := strings.CutPrefix(text, utf8Preamble); ok {
-		text = latin1Declaration + rest
-	}
-	out := make([]byte, 0, len(text))
-	for _, r := range text {
-		if r <= 0xFF {
-			out = append(out, byte(r))
-			continue
-		}
-		out = append(out, "&#"+strconv.Itoa(int(r))+";"...)
-	}
-	return out
+	return rewriteMarks(buf.Bytes()), nil
 }
 
 // markNonLatin1 replaces every rune above U+00FF in string carriers
 // with a marker the Latin-1 encoder passes through.
-func markNonLatin1(v xmlrpc.Value, marked *bool) xmlrpc.Value {
+func markNonLatin1(v value.Value, marked *bool) value.Value {
 	switch t := v.(type) {
-	case xmlrpc.StringValue:
-		return xmlrpc.StringValue(markString(string(t), marked))
-	case xmlrpc.StructValue:
-		members := make([]xmlrpc.Member, len(t.Members))
+	case value.String:
+		return value.String(markString(string(t), marked))
+	case value.Struct:
+		members := make([]value.Member, len(t.Members))
 		for i, m := range t.Members {
-			members[i] = xmlrpc.Member{Name: markString(m.Name, marked), Value: markNonLatin1(m.Value, marked)}
+			members[i] = value.Member{Name: markString(m.Name, marked), Value: markNonLatin1(m.Value, marked)}
 		}
-		return xmlrpc.StructValue{Members: members}
-	case xmlrpc.ArrayValue:
-		out := make(xmlrpc.ArrayValue, len(t))
+		return value.Struct{Members: members}
+	case value.Array:
+		out := make(value.Array, len(t))
 		for i, item := range t {
 			out[i] = markNonLatin1(item, marked)
 		}
@@ -416,33 +389,81 @@ func (f *Fake) writeDown(w http.ResponseWriter, iface, detail string) {
 }
 
 // writeFault answers an XML-RPC fault over HTTP 200.
-func writeFault(w http.ResponseWriter, code int, msg string) {
-	writeXMLRPC(w, &xmlrpc.MethodResponse{Fault: &xmlrpc.Fault{Code: code, Message: msg}})
+func writeFault(w http.ResponseWriter, code hmrpc.FaultCode, msg string) {
+	writeXMLRPC(w, &xmlrpc.MethodResponse{Fault: &hmrpc.Fault{Code: code, Message: msg}})
 }
 
 // utf8Preamble is the declaration of every proxy answer.
 const utf8Preamble = `<?xml version="1.0" encoding="UTF-8"?>`
 
 // writeXMLRPC writes mr as the box answers: UTF-8, the way occulited
-// re-encodes what a Latin-1 interface process returned. godevccu's
-// encoder already writes UTF-8; only the declaration is normalised.
+// re-encodes what a Latin-1 interface process returned. The XML-RPC
+// encoder writes ISO-8859-1, so its bytes are transcoded and the
+// declaration replaced; a rune above U+00FF, which the encoder refuses,
+// travels through it as a marker and is restored in the UTF-8 text.
 func writeXMLRPC(w http.ResponseWriter, mr *xmlrpc.MethodResponse) {
-	var buf bytes.Buffer
-	if err := xmlrpc.EncodeResponse(&buf, mr); err != nil {
-		buf.Reset()
-		fault := &xmlrpc.MethodResponse{Fault: &xmlrpc.Fault{Code: -1, Message: "cannot encode the answer"}}
-		if err := xmlrpc.EncodeResponse(&buf, fault); err != nil {
+	text, err := encodeUTF8Response(mr)
+	if err != nil {
+		text, err = encodeUTF8Response(&xmlrpc.MethodResponse{Fault: &hmrpc.Fault{Code: -1, Message: "cannot encode the answer"}})
+		if err != nil {
 			http.Error(w, "encode failed", http.StatusInternalServerError)
 			return
 		}
 	}
-	text := buf.String()
-	if i := strings.Index(text, "?>"); strings.HasPrefix(text, "<?xml") && i >= 0 {
-		text = utf8Preamble + text[i+2:]
-	}
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, text)
+}
+
+// encodeUTF8Response renders mr as a UTF-8 XML-RPC document.
+func encodeUTF8Response(mr *xmlrpc.MethodResponse) (string, error) {
+	marked := false
+	out := &xmlrpc.MethodResponse{Params: make([]value.Value, len(mr.Params))}
+	for i, p := range mr.Params {
+		out.Params[i] = markNonLatin1(p, &marked)
+	}
+	if mr.Fault != nil {
+		out.Fault = &hmrpc.Fault{Code: mr.Fault.Code, Message: markString(mr.Fault.Message, &marked)}
+	}
+	var buf bytes.Buffer
+	if err := xmlrpc.EncodeResponse(&buf, out); err != nil {
+		return "", err
+	}
+	runes := make([]rune, buf.Len())
+	for i, c := range buf.Bytes() {
+		runes[i] = rune(c)
+	}
+	text := string(runes)
+	if i := strings.Index(text, "?>"); strings.HasPrefix(text, "<?xml") && i >= 0 {
+		text = utf8Preamble + text[i+2:]
+	}
+	if marked {
+		text = restoreMarks(text)
+	}
+	return text, nil
+}
+
+// restoreMarks replaces every marker in UTF-8 text with the character
+// it stands for.
+func restoreMarks(text string) string {
+	var b strings.Builder
+	for {
+		before, rest, ok := strings.Cut(text, ncrMarkOpen)
+		if !ok {
+			b.WriteString(text)
+			return b.String()
+		}
+		digits, after, ok := strings.Cut(rest, ncrMarkClose)
+		n, err := strconv.Atoi(digits)
+		if !ok || err != nil || n < 0 || n > unicode.MaxRune {
+			b.WriteString(before + ncrMarkOpen)
+			text = rest
+			continue
+		}
+		b.WriteString(before)
+		b.WriteRune(rune(n))
+		text = after
+	}
 }
 
 // stateAnswer is the GET /api/rpc/v1/state answer.

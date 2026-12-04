@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"sukramj.dev/go-hmrpc/value"
 	"sukramj.dev/godevccu/internal/ccu"
-	"sukramj.dev/godevccu/internal/xmlrpc"
 )
 
 func TestMetadataRoundTrip(t *testing.T) {
@@ -207,22 +207,22 @@ func TestRssiInfoShape(t *testing.T) {
 // system.listMethods and skip anything missing.
 func TestStage1MethodsAreReachableViaXMLRPC(t *testing.T) {
 	srv := newTestServer(t)
-	client := xmlrpc.NewClient("http://" + srv.LocalAddr().String() + "/")
+	client := newXMLRPCClient(t, "http://"+srv.LocalAddr().String()+"/")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	result, err := client.Call(ctx, "system.listMethods", nil)
+	result, err := client.Call(ctx, "system.listMethods")
 	if err != nil {
 		t.Fatalf("system.listMethods: %v", err)
 	}
-	arr, ok := result.(xmlrpc.ArrayValue)
+	arr, ok := result.(value.Array)
 	if !ok {
 		t.Fatalf("result type = %T, want ArrayValue", result)
 	}
 	have := make(map[string]bool, len(arr))
 	for _, v := range arr {
-		if s, ok := xmlrpc.AsString(v); ok {
+		if s, err := value.AsString(v); err == nil {
 			have[s] = true
 		}
 	}

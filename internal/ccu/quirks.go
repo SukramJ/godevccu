@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
+	hmrpc "sukramj.dev/go-hmrpc"
 	"sukramj.dev/godevccu/internal/hmconst"
-	"sukramj.dev/godevccu/internal/xmlrpc"
 )
 
 // Interface-process quirks.
@@ -49,10 +49,10 @@ const attrFlags = "FLAGS"
 const linkSenderBroken = 1
 
 // errFailure is rfd's generic fault.
-var errFailure = &xmlrpc.Fault{Code: FaultUnknownError, Message: "Failure"}
+var errFailure = &hmrpc.Fault{Code: FaultUnknownError, Message: "Failure"}
 
 // errInvalidMessage is the unknown-method fault of hmipserver's table.
-var errInvalidMessage = &xmlrpc.Fault{Code: FaultUnknownError, Message: "Invalid XML-RPC message"}
+var errInvalidMessage = &hmrpc.Fault{Code: FaultUnknownError, Message: "Invalid XML-RPC message"}
 
 // EnableQuirks switches the interface-process quirks on.
 func (r *RPCFunctions) EnableQuirks() {

@@ -16,10 +16,10 @@ import (
 	"sync"
 	"time"
 
+	"sukramj.dev/go-hmrpc/value"
 	"sukramj.dev/godevccu/internal/converter"
 	"sukramj.dev/godevccu/internal/deviceresponses"
 	"sukramj.dev/godevccu/internal/hmconst"
-	"sukramj.dev/godevccu/internal/xmlrpc"
 )
 
 // ErrRPC is the simulator-side error. It is the equivalent of pydevccu's
@@ -370,9 +370,9 @@ func (r *RPCFunctions) AddDevices(ctx context.Context, devices []string) error {
 
 	for _, e := range remotes {
 		ifID, client := e.interfaceID, e.client
-		params := []xmlrpc.Value{
-			xmlrpc.StringValue(ifID),
-			xmlrpc.FromAny(any(toAnySlice(added))),
+		params := []value.Value{
+			value.String(ifID),
+			toValue(any(toAnySlice(added))),
 		}
 		if _, err := client.Call(ctx, "newDevices", params); err != nil {
 			r.logger.Debug("ccu: newDevices push failed", "interface", ifID, "err", err)
@@ -436,9 +436,9 @@ func (r *RPCFunctions) DeleteDevice(ctx context.Context, address string, _ int) 
 	// state mutation is complete.
 	for _, e := range remotes {
 		ifID, client := e.interfaceID, e.client
-		params := []xmlrpc.Value{
-			xmlrpc.StringValue(ifID),
-			xmlrpc.FromAny(any(addresses)),
+		params := []value.Value{
+			value.String(ifID),
+			toValue(any(addresses)),
 		}
 		if _, err := client.Call(ctx, "deleteDevices", params); err != nil {
 			r.logger.Debug("ccu: deleteDevices push failed (deleteDevice)", "interface", ifID, "err", err)
@@ -484,9 +484,9 @@ func (r *RPCFunctions) RemoveDevices(ctx context.Context, devices []string) {
 
 	for _, e := range remotes {
 		ifID, client := e.interfaceID, e.client
-		params := []xmlrpc.Value{
-			xmlrpc.StringValue(ifID),
-			xmlrpc.FromAny(any(addresses)),
+		params := []value.Value{
+			value.String(ifID),
+			toValue(any(addresses)),
 		}
 		if _, err := client.Call(ctx, "deleteDevices", params); err != nil {
 			r.logger.Debug("ccu: deleteDevices push failed", "interface", ifID, "err", err)
@@ -505,10 +505,10 @@ func (r *RPCFunctions) UpdateDevice(ctx context.Context, address string, hint in
 
 	for _, e := range remotes {
 		ifID, client := e.interfaceID, e.client
-		params := []xmlrpc.Value{
-			xmlrpc.StringValue(ifID),
-			xmlrpc.StringValue(address),
-			xmlrpc.FromAny(hint),
+		params := []value.Value{
+			value.String(ifID),
+			value.String(address),
+			toValue(hint),
 		}
 		if _, err := client.Call(ctx, "updateDevice", params); err != nil {
 			r.logger.Debug("ccu: updateDevice push failed", "interface", ifID, "err", err)
@@ -527,10 +527,10 @@ func (r *RPCFunctions) ReplaceDevice(ctx context.Context, oldAddress, newAddress
 
 	for _, e := range remotes {
 		ifID, client := e.interfaceID, e.client
-		params := []xmlrpc.Value{
-			xmlrpc.StringValue(ifID),
-			xmlrpc.StringValue(oldAddress),
-			xmlrpc.StringValue(newAddress),
+		params := []value.Value{
+			value.String(ifID),
+			value.String(oldAddress),
+			value.String(newAddress),
 		}
 		if _, err := client.Call(ctx, "replaceDevice", params); err != nil {
 			r.logger.Debug("ccu: replaceDevice push failed", "interface", ifID, "err", err)
@@ -549,9 +549,9 @@ func (r *RPCFunctions) ReaddedDevice(ctx context.Context, addresses []string) {
 
 	for _, e := range remotes {
 		ifID, client := e.interfaceID, e.client
-		params := []xmlrpc.Value{
-			xmlrpc.StringValue(ifID),
-			xmlrpc.FromAny(any(addresses)),
+		params := []value.Value{
+			value.String(ifID),
+			toValue(any(addresses)),
 		}
 		if _, err := client.Call(ctx, "readdedDevice", params); err != nil {
 			r.logger.Debug("ccu: readdedDevice push failed", "interface", ifID, "err", err)
@@ -1071,7 +1071,7 @@ func (r *RPCFunctions) fireEventTo(target, interfaceID, address, valueKey string
 // dispatchEvent notifies the in-process callbacks and every registered
 // remote; when target is non-empty only the remotes registered under
 // that interface id are called.
-func (r *RPCFunctions) dispatchEvent(target, interfaceID, address, valueKey string, value any) {
+func (r *RPCFunctions) dispatchEvent(target, interfaceID, address, valueKey string, val any) {
 	addrUp := strings.ToUpper(address)
 	r.mu.Lock()
 	cbs := append([]EventCallback(nil), r.paramsetCallbacks...)
@@ -1086,7 +1086,7 @@ func (r *RPCFunctions) dispatchEvent(target, interfaceID, address, valueKey stri
 	r.mu.Unlock()
 
 	for _, cb := range cbs {
-		safeCallEvent(cb, interfaceID, addrUp, valueKey, value)
+		safeCallEvent(cb, interfaceID, addrUp, valueKey, val)
 	}
 	if batched {
 		for _, e := range remotes {
@@ -1097,18 +1097,18 @@ func (r *RPCFunctions) dispatchEvent(target, interfaceID, address, valueKey stri
 				interfaceID: e.interfaceID,
 				address:     addrUp,
 				valueKey:    valueKey,
-				value:       value,
+				value:       val,
 			})
 		}
 		return
 	}
 	for _, e := range remotes {
 		ifID, client := e.interfaceID, e.client
-		params := []xmlrpc.Value{
-			xmlrpc.StringValue(ifID),
-			xmlrpc.StringValue(addrUp),
-			xmlrpc.StringValue(valueKey),
-			xmlrpc.FromAny(value),
+		params := []value.Value{
+			value.String(ifID),
+			value.String(addrUp),
+			value.String(valueKey),
+			toValue(val),
 		}
 		if _, err := client.Call(context.Background(), "event", params); err != nil {
 			r.logger.Debug("ccu: callback event failed", "interface", ifID, "err", err)
@@ -1117,7 +1117,7 @@ func (r *RPCFunctions) dispatchEvent(target, interfaceID, address, valueKey stri
 			// way a real CCU keeps delivering after an application
 			// error. Dropping the remote on the first fault made the
 			// simulator stricter than both the CCU and pydevccu.
-			if xmlrpc.IsTransport(err) {
+			if isTransportFailure(err) {
 				r.mu.Lock()
 				if current, ok := r.remotes[e.key]; ok && current.client == client {
 					delete(r.remotes, e.key)
@@ -1180,15 +1180,15 @@ func (r *RPCFunctions) askDevices(key string) {
 	if !ok {
 		return
 	}
-	resp, err := reg.client.Call(context.Background(), "listDevices", []xmlrpc.Value{xmlrpc.StringValue(reg.interfaceID)})
+	resp, err := reg.client.Call(context.Background(), "listDevices", []value.Value{value.String(reg.interfaceID)})
 	if err != nil {
 		r.logger.Debug("ccu: listDevices on remote failed", "interface", reg.interfaceID, "err", err)
 		return
 	}
 	known := make([]map[string]any, 0)
-	if arr, ok := resp.(xmlrpc.ArrayValue); ok {
+	if arr, ok := resp.(value.Array); ok {
 		for _, e := range arr {
-			if m, ok := xmlrpc.ToAny(e).(map[string]any); ok {
+			if m, ok := value.Go(e).(map[string]any); ok {
 				known = append(known, m)
 			}
 		}
@@ -1229,18 +1229,18 @@ func (r *RPCFunctions) pushDevices(reg registration, known []map[string]any) {
 	r.mu.Unlock()
 
 	if len(newList) > 0 {
-		params := []xmlrpc.Value{
-			xmlrpc.StringValue(interfaceID),
-			xmlrpc.FromAny(any(toAnySlice(newList))),
+		params := []value.Value{
+			value.String(interfaceID),
+			toValue(any(toAnySlice(newList))),
 		}
 		if _, err := client.Call(context.Background(), "newDevices", params); err != nil {
 			r.logger.Debug("ccu: newDevices push failed", "interface", interfaceID, "err", err)
 		}
 	}
 	if len(deleteList) > 0 {
-		params := []xmlrpc.Value{
-			xmlrpc.StringValue(interfaceID),
-			xmlrpc.FromAny(any(deleteList)),
+		params := []value.Value{
+			value.String(interfaceID),
+			toValue(any(deleteList)),
 		}
 		if _, err := client.Call(context.Background(), "deleteDevices", params); err != nil {
 			r.logger.Debug("ccu: deleteDevices push failed", "interface", interfaceID, "err", err)

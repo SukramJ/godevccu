@@ -5,15 +5,14 @@ package ccu_test
 
 import (
 	"context"
-	"encoding/xml"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"sukramj.dev/go-hmrpc/value"
 	"sukramj.dev/godevccu/internal/ccu"
-	"sukramj.dev/godevccu/internal/xmlrpc"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -48,24 +47,24 @@ func TestListBidcosInterfacesReportsDefaultGateway(t *testing.T) {
 func TestListBidcosInterfacesViaXMLRPC(t *testing.T) {
 	srv := newTestServer(t)
 	url := "http://" + srv.LocalAddr().String() + "/"
-	client := xmlrpc.NewClient(url)
+	client := newXMLRPCClient(t, url)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	result, err := client.Call(ctx, "listBidcosInterfaces", nil)
+	result, err := client.Call(ctx, "listBidcosInterfaces")
 	if err != nil {
 		t.Fatalf("listBidcosInterfaces via XML-RPC: %v", err)
 	}
-	arr, ok := result.(xmlrpc.ArrayValue)
+	arr, ok := result.(value.Array)
 	if !ok {
-		t.Fatalf("result type = %T, want xmlrpc.ArrayValue", result)
+		t.Fatalf("result type = %T, want value.Array", result)
 	}
 	if len(arr) != 1 {
 		t.Fatalf("result length = %d, want 1", len(arr))
 	}
-	if _, ok := arr[0].(xmlrpc.StructValue); !ok {
-		t.Fatalf("gateway entry type = %T, want xmlrpc.StructValue", arr[0])
+	if _, ok := arr[0].(value.Struct); !ok {
+		t.Fatalf("gateway entry type = %T, want value.Struct", arr[0])
 	}
 }
 
@@ -165,7 +164,7 @@ func parseReaddedCallbackBody(data []byte) (method, ifID string, addresses []str
 		} `xml:"params>param"`
 	}
 	var c callNode
-	if err := xml.Unmarshal(data, &c); err != nil {
+	if err := unmarshalXML(data, &c); err != nil {
 		return "", "", nil
 	}
 	method = c.MethodName

@@ -17,7 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"sukramj.dev/godevccu/internal/xmlrpc"
+	hmrpc "sukramj.dev/go-hmrpc"
+	"sukramj.dev/go-hmrpc/value"
+	"sukramj.dev/go-hmrpc/xmlrpc"
 	"sukramj.dev/godevccu/pkg/litefake"
 )
 
@@ -102,7 +104,7 @@ func rpcClient(t *testing.T, f *litefake.Fake, iface, token string) *rpcXMLClien
 	return &rpcXMLClient{url: f.URL() + "/api/rpc/v1/xmlrpc/" + iface, username: "loom", password: token}
 }
 
-func (c *rpcXMLClient) Call(ctx context.Context, method string, params []xmlrpc.Value) (xmlrpc.Value, error) {
+func (c *rpcXMLClient) Call(ctx context.Context, method string, params []value.Value) (value.Value, error) {
 	var body bytes.Buffer
 	if err := xmlrpc.EncodeCall(&body, &xmlrpc.MethodCall{Method: method, Params: params}); err != nil {
 		return nil, err
@@ -133,13 +135,13 @@ func (c *rpcXMLClient) Call(ctx context.Context, method string, params []xmlrpc.
 		return nil, mr.Fault
 	}
 	if len(mr.Params) == 0 {
-		return xmlrpc.NilValue{}, nil
+		return value.Nil{}, nil
 	}
 	return mr.Params[0], nil
 }
 
 // rawRPC posts one XML-RPC call over plain HTTP with a bearer token.
-func rawRPC(t *testing.T, f *litefake.Fake, iface, token, method string, params ...xmlrpc.Value) (resp reply, raw []byte) {
+func rawRPC(t *testing.T, f *litefake.Fake, iface, token, method string, params ...value.Value) (resp reply, raw []byte) {
 	t.Helper()
 	var body bytes.Buffer
 	if err := xmlrpc.EncodeCall(&body, &xmlrpc.MethodCall{Method: method, Params: params}); err != nil {
@@ -165,15 +167,15 @@ func rawRPC(t *testing.T, f *litefake.Fake, iface, token, method string, params 
 }
 
 // multicall builds the parameter of a system.multicall.
-func multicall(calls ...xmlrpc.MethodCall) xmlrpc.Value {
-	arr := make(xmlrpc.ArrayValue, 0, len(calls))
+func multicall(calls ...xmlrpc.MethodCall) value.Value {
+	arr := make(value.Array, 0, len(calls))
 	for _, c := range calls {
-		params := xmlrpc.ArrayValue(c.Params)
+		params := value.Array(c.Params)
 		if params == nil {
-			params = xmlrpc.ArrayValue{}
+			params = value.Array{}
 		}
-		arr = append(arr, xmlrpc.StructValue{Members: []xmlrpc.Member{
-			{Name: "methodName", Value: xmlrpc.StringValue(c.Method)},
+		arr = append(arr, value.Struct{Members: []value.Member{
+			{Name: "methodName", Value: value.String(c.Method)},
 			{Name: "params", Value: params},
 		}})
 	}
@@ -181,9 +183,9 @@ func multicall(calls ...xmlrpc.MethodCall) xmlrpc.Value {
 }
 
 // asFault extracts the XML-RPC fault from a client error.
-func asFault(t *testing.T, err error) *xmlrpc.Fault {
+func asFault(t *testing.T, err error) *hmrpc.Fault {
 	t.Helper()
-	var fault *xmlrpc.Fault
+	var fault *hmrpc.Fault
 	if !errors.As(err, &fault) {
 		t.Fatalf("want an XML-RPC fault, got %v", err)
 	}
@@ -370,22 +372,22 @@ func TestFakeRefusesInitIncludingInsideMulticall(t *testing.T) {
 		t.Fatalf("getVersion through the proxy: %v", err)
 	}
 
-	_, err := c.Call(ctx, "init", []xmlrpc.Value{xmlrpc.StringValue("http://127.0.0.1:1/"), xmlrpc.StringValue("loom")})
+	_, err := c.Call(ctx, "init", []value.Value{value.String("http://127.0.0.1:1/"), value.String("loom")})
 	fault := asFault(t, err)
 	if fault.Code != -1 || fault.Message != exactInitRefusal {
 		t.Errorf("init alone: fault %d %q, want -1 %q", fault.Code, fault.Message, exactInitRefusal)
 	}
 
-	_, err = c.Call(ctx, "system.multicall", []xmlrpc.Value{multicall(
+	_, err = c.Call(ctx, "system.multicall", []value.Value{multicall(
 		xmlrpc.MethodCall{Method: "getVersion"},
-		xmlrpc.MethodCall{Method: "init", Params: []xmlrpc.Value{xmlrpc.StringValue("http://127.0.0.1:1/"), xmlrpc.StringValue("x")}},
+		xmlrpc.MethodCall{Method: "init", Params: []value.Value{value.String("http://127.0.0.1:1/"), value.String("x")}},
 	)})
 	fault = asFault(t, err)
 	if fault.Code != -1 || fault.Message != exactInitRefusal {
 		t.Errorf("init in multicall: fault %d %q, want -1 %q", fault.Code, fault.Message, exactInitRefusal)
 	}
 
-	resp, body := rawRPC(t, f, hmipRF, litefake.DefaultToken, "init", xmlrpc.StringValue("http://x/"), xmlrpc.StringValue("y"))
+	resp, body := rawRPC(t, f, hmipRF, litefake.DefaultToken, "init", value.String("http://x/"), value.String("y"))
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("init refusal status %d, want 200", resp.StatusCode)
 	}
@@ -523,7 +525,7 @@ func TestFakeRecordsAPICalls(t *testing.T) {
 	f := startFake(t, litefake.Options{})
 	get(t, f, "/api/system/v1/health", "")
 	rawRPC(t, f, hmipRF, litefake.DefaultToken, "system.multicall", multicall(
-		xmlrpc.MethodCall{Method: "getVersion"}, xmlrpc.MethodCall{Method: "ping", Params: []xmlrpc.Value{xmlrpc.StringValue("x")}},
+		xmlrpc.MethodCall{Method: "getVersion"}, xmlrpc.MethodCall{Method: "ping", Params: []value.Value{value.String("x")}},
 	))
 	get(t, f, "/ise/checkrega.cgi", "")
 

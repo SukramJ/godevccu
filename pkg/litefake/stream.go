@@ -14,7 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"sukramj.dev/godevccu/internal/xmlrpc"
+	"sukramj.dev/go-hmrpc/value"
+	"sukramj.dev/go-hmrpc/xmlrpc"
 )
 
 // streamWriteDeadline bounds every write to an event stream.
@@ -353,7 +354,7 @@ func (f *Fake) writeDeviceSnapshots(ctx context.Context, sw *sseWriter, flt filt
 }
 
 // listDaemonDevices asks an interface process for its device list.
-func (f *Fake) listDaemonDevices(ctx context.Context, daemonURL string) (xmlrpc.Value, error) {
+func (f *Fake) listDaemonDevices(ctx context.Context, daemonURL string) (value.Value, error) {
 	ctx, cancel := context.WithTimeout(ctx, proxyTimeout)
 	defer cancel()
 	resp, err := forward(ctx, daemonURL, &xmlrpc.MethodCall{Method: "listDevices"})
@@ -364,7 +365,7 @@ func (f *Fake) listDaemonDevices(ctx context.Context, daemonURL string) (xmlrpc.
 		return nil, resp.Fault
 	}
 	if len(resp.Params) == 0 {
-		return xmlrpc.ArrayValue{}, nil
+		return value.Array{}, nil
 	}
 	return resp.Params[0], nil
 }

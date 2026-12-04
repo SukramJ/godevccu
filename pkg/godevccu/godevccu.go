@@ -9,12 +9,12 @@ package godevccu
 import (
 	"maps"
 
+	hmrpc "sukramj.dev/go-hmrpc"
 	"sukramj.dev/godevccu/internal/ccu"
 	"sukramj.dev/godevccu/internal/devicelogic"
 	"sukramj.dev/godevccu/internal/hmconst"
 	"sukramj.dev/godevccu/internal/state"
 	"sukramj.dev/godevccu/internal/virtualccu"
-	"sukramj.dev/godevccu/internal/xmlrpc"
 )
 
 // Re-export the protocol constants so callers do not need to reach
@@ -132,7 +132,7 @@ type (
 	// fault, answer late, never answer, or close the connection.
 	FaultRule = ccu.FaultRule
 	// Fault is an XML-RPC fault, as answered by an injected rule.
-	Fault = xmlrpc.Fault
+	Fault = hmrpc.Fault
 	// WriteEntry is one client write recorded in the write log.
 	WriteEntry = ccu.WriteEntry
 	// RejectedParameter is one parameter a MASTER write model did not

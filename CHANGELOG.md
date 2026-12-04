@@ -9,6 +9,28 @@ is excluded from the stability promise.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** the XML-RPC and BIN-RPC wire layer is now the module
+  `sukramj.dev/go-hmrpc`; godevccu's own `internal/xmlrpc` and
+  `internal/binrpc` are gone. `godevccu.Fault` is now an alias of
+  `hmrpc.Fault`, whose `Code` is an `hmrpc.FaultCode` and whose
+  `Error()` reads `fault <code>: <message>`.
+- The wire follows the CCU more closely: XML-RPC answers and callbacks
+  are ISO-8859-1 (declaration and `Content-Type`), a string outside
+  ISO-8859-1 cannot be sent, integers are `<int>`, a whole double keeps
+  its `.0`, `system.listMethods` lists `system.methodSignature`, a void
+  result inside `system.multicall` is `true`, and the BIN-RPC listener
+  serves several requests per connection.
+- A callback receiver is dropped only when it cannot be reached or the
+  connection breaks; an HTTP error status or an undecodable answer
+  keeps it registered.
+
+### Fixed
+
+- With `Realism.BatchEvents`, a receiver that accepted a batch of
+  events was dropped right after it; it now stays registered.
+
 ## [0.13.0] - 2026-11-26
 
 ### Changed

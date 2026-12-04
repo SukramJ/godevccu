@@ -10,7 +10,8 @@ import (
 	"net/http"
 	"strings"
 
-	"sukramj.dev/godevccu/internal/xmlrpc"
+	"sukramj.dev/go-hmrpc/value"
+	"sukramj.dev/go-hmrpc/xmlrpc"
 )
 
 // The paramset description route.
@@ -69,7 +70,7 @@ func (f *Fake) handleParamsets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ans := paramsetsAnswer{Keys: map[string]string{}, Paramsets: map[string]json.RawMessage{}, Errors: map[string]string{}}
-	call := func(method string, params ...xmlrpc.Value) (xmlrpc.Value, string) {
+	call := func(method string, params ...value.Value) (value.Value, string) {
 		resp, err := forward(r.Context(), st.daemonURL, &xmlrpc.MethodCall{Method: method, Params: params})
 		switch {
 		case err != nil:
@@ -82,7 +83,7 @@ func (f *Fake) handleParamsets(w http.ResponseWriter, r *http.Request) {
 		return resp.Params[0], ""
 	}
 	for _, addr := range body.Addresses {
-		desc, fault := call("getParamsetDescription", xmlrpc.StringValue(addr), xmlrpc.StringValue(body.Paramset))
+		desc, fault := call("getParamsetDescription", value.String(addr), value.String(body.Paramset))
 		if fault != "" {
 			ans.Errors[addr] = fault
 			continue
@@ -105,15 +106,15 @@ func (f *Fake) handleParamsets(w http.ResponseWriter, r *http.Request) {
 // the channel type empty for a paramset of the device itself. The fake
 // takes the version from the description of the address asked; which
 // description the box takes it from is not something its documents say.
-func paramsetKey(call func(string, ...xmlrpc.Value) (xmlrpc.Value, string), iface, addr, paramset string) (key, fault string) {
-	own, fault := call("getDeviceDescription", xmlrpc.StringValue(addr))
+func paramsetKey(call func(string, ...value.Value) (value.Value, string), iface, addr, paramset string) (key, fault string) {
+	own, fault := call("getDeviceDescription", value.String(addr))
 	if fault != "" {
 		return "", fault
 	}
 	device, channelType := own, ""
 	if parent, _, isChannel := strings.Cut(addr, ":"); isChannel {
 		channelType = descString(own, "TYPE")
-		if device, fault = call("getDeviceDescription", xmlrpc.StringValue(parent)); fault != "" {
+		if device, fault = call("getDeviceDescription", value.String(parent)); fault != "" {
 			return "", fault
 		}
 	}
@@ -123,19 +124,19 @@ func paramsetKey(call func(string, ...xmlrpc.Value) (xmlrpc.Value, string), ifac
 }
 
 // descString reads a member of a device description as text.
-func descString(desc xmlrpc.Value, name string) string {
-	st, ok := xmlrpc.AsStruct(desc)
-	if !ok {
+func descString(desc value.Value, name string) string {
+	st, err := value.AsStruct(desc)
+	if err != nil {
 		return ""
 	}
 	v, ok := st.Get(name)
 	if !ok {
 		return ""
 	}
-	if s, ok := xmlrpc.AsString(v); ok {
+	if s, err := value.AsString(v); err == nil {
 		return s
 	}
-	if n, ok := xmlrpc.AsInt(v); ok {
+	if n, err := value.AsInt(v); err == nil {
 		return fmt.Sprint(n)
 	}
 	return ""

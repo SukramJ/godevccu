@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"sukramj.dev/godevccu/internal/xmlrpc"
+	hmrpc "sukramj.dev/go-hmrpc"
+	"sukramj.dev/go-hmrpc/value"
+	"sukramj.dev/go-hmrpc/xmlrpc"
 	"sukramj.dev/godevccu/pkg/litefake"
 )
 
@@ -35,18 +37,18 @@ func TestFakeRefusesMethodsAboveTokenTier(t *testing.T) {
 	reader := rpcClient(t, f, bidcosRF, readToken)
 	operator := rpcClient(t, f, bidcosRF, operateToken)
 
-	setValue := []xmlrpc.Value{xmlrpc.StringValue(switchChannel), xmlrpc.StringValue("STATE"), xmlrpc.BoolValue(true)}
+	setValue := []value.Value{value.String(switchChannel), value.String("STATE"), value.Bool(true)}
 	cases := []struct {
 		method string
-		params []xmlrpc.Value
+		params []value.Value
 		want   string
 	}{
 		{"setValue", setValue, "not permitted: setValue needs rpc:operate"},
-		{"putParamset", []xmlrpc.Value{xmlrpc.StringValue(switchChannel), xmlrpc.StringValue("values"), xmlrpc.StructValue{}}, "not permitted: putParamset needs rpc:operate"},
-		{"putParamset", []xmlrpc.Value{xmlrpc.StringValue(switchChannel), xmlrpc.StringValue("MASTER"), xmlrpc.StructValue{}}, "not permitted: putParamset needs rpc:configure"},
-		{"setInstallMode", []xmlrpc.Value{xmlrpc.BoolValue(true)}, "not permitted: setInstallMode needs rpc:configure"},
-		{"logLevel", []xmlrpc.Value{xmlrpc.IntValue(1)}, "not permitted: logLevel needs rpc:configure"},
-		{"deleteDevice", []xmlrpc.Value{xmlrpc.StringValue("VCU0000321"), xmlrpc.IntValue(0)}, "not permitted: deleteDevice needs rpc:admin"},
+		{"putParamset", []value.Value{value.String(switchChannel), value.String("values"), value.Struct{}}, "not permitted: putParamset needs rpc:operate"},
+		{"putParamset", []value.Value{value.String(switchChannel), value.String("MASTER"), value.Struct{}}, "not permitted: putParamset needs rpc:configure"},
+		{"setInstallMode", []value.Value{value.Bool(true)}, "not permitted: setInstallMode needs rpc:configure"},
+		{"logLevel", []value.Value{value.Int(1)}, "not permitted: logLevel needs rpc:configure"},
+		{"deleteDevice", []value.Value{value.String("VCU0000321"), value.Int(0)}, "not permitted: deleteDevice needs rpc:admin"},
 		{"setInstallModeWithWhitelist", nil, "not permitted: setInstallModeWithWhitelist needs rpc:admin"},
 	}
 	for _, tc := range cases {
@@ -57,24 +59,24 @@ func TestFakeRefusesMethodsAboveTokenTier(t *testing.T) {
 		}
 	}
 
-	if _, err := reader.Call(ctx, "getValue", []xmlrpc.Value{xmlrpc.StringValue(switchChannel), xmlrpc.StringValue("STATE")}); err != nil {
+	if _, err := reader.Call(ctx, "getValue", []value.Value{value.String(switchChannel), value.String("STATE")}); err != nil {
 		t.Errorf("getValue with rpc:read: %v", err)
 	}
 	if _, err := reader.Call(ctx, "logLevel", nil); err != nil {
-		var fault *xmlrpc.Fault
+		var fault *hmrpc.Fault
 		if errors.As(err, &fault) && fault.Message == "not permitted: logLevel needs rpc:configure" {
 			t.Errorf("logLevel without params needs only rpc:read")
 		}
 	}
 
-	_, err := reader.Call(ctx, "system.multicall", []xmlrpc.Value{multicall(
+	_, err := reader.Call(ctx, "system.multicall", []value.Value{multicall(
 		xmlrpc.MethodCall{Method: "getVersion"},
 		xmlrpc.MethodCall{Method: "setValue", Params: setValue},
 	)})
 	if fault := asFault(t, err); fault.Message != "not permitted: setValue needs rpc:operate" {
 		t.Errorf("multicall inner tier: %q", fault.Message)
 	}
-	_, err = reader.Call(ctx, "system.multicall", []xmlrpc.Value{xmlrpc.StringValue("not an array")})
+	_, err = reader.Call(ctx, "system.multicall", []value.Value{value.String("not an array")})
 	if fault := asFault(t, err); fault.Message != "not permitted: system.multicall needs rpc:admin" {
 		t.Errorf("malformed multicall: %q", fault.Message)
 	}

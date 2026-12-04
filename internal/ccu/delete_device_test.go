@@ -5,7 +5,6 @@ package ccu_test
 
 import (
 	"context"
-	"encoding/xml"
 	"io"
 	"net"
 	"net/http"
@@ -15,8 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"sukramj.dev/go-hmrpc/value"
 	"sukramj.dev/godevccu/internal/ccu"
-	"sukramj.dev/godevccu/internal/xmlrpc"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -171,12 +170,12 @@ func TestDeleteDeviceViaXMLRPC(t *testing.T) {
 		t.Fatal("HmIP-SWSD not in supported devices")
 	}
 	url := "http://" + srv.LocalAddr().String() + "/"
-	client := xmlrpc.NewClient(url)
+	client := newXMLRPCClient(t, url)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	_, err := client.Call(ctx, "deleteDevice", []xmlrpc.Value{xmlrpc.StringValue(rootAddr), xmlrpc.IntValue(0)})
+	_, err := client.Call(ctx, "deleteDevice", value.String(rootAddr), value.Int(0))
 	if err != nil {
 		t.Fatalf("deleteDevice via XML-RPC: %v", err)
 	}
@@ -191,12 +190,12 @@ func TestDeleteDeviceViaXMLRPC(t *testing.T) {
 func TestDeleteDeviceUnknownViaXMLRPC(t *testing.T) {
 	srv := newTestServer(t)
 	url := "http://" + srv.LocalAddr().String() + "/"
-	client := xmlrpc.NewClient(url)
+	client := newXMLRPCClient(t, url)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	_, err := client.Call(ctx, "deleteDevice", []xmlrpc.Value{xmlrpc.StringValue("NO_SUCH_DEVICE"), xmlrpc.IntValue(0)})
+	_, err := client.Call(ctx, "deleteDevice", value.String("NO_SUCH_DEVICE"), value.Int(0))
 	if err != nil {
 		t.Fatalf("deleteDevice unknown address returned error: %v", err)
 	}
@@ -253,7 +252,7 @@ func parseCallbackBody(data []byte) (method string, stringVals []string) {
 		} `xml:"params>param"`
 	}
 	var c callNode
-	if err := xml.Unmarshal(data, &c); err != nil {
+	if err := unmarshalXML(data, &c); err != nil {
 		return "", nil
 	}
 	method = c.MethodName
