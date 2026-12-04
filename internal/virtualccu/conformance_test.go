@@ -12,16 +12,6 @@ import (
 	"sukramj.dev/godevccu/internal/virtualccu"
 )
 
-// TestInterfaceProcessConformance runs go-hmrpc's read-only contract
-// checks against the simulated interface processes. The checks pin what
-// a real CCU answers: the method list each process advertises, the shape
-// of device and paramset descriptions, and fault -2 for an unknown
-// device. The simulator implements part of each process, so the method
-// list must hold only methods the process serves, not all of them. It runs
-// with the realistic fault codes; its default answers every failure with -1.
-//
-// The BIN-RPC (CUxD) listener is not checked: the method catalogue
-// knows no CUxD process.
 // sharedMuxExtensions are the methods godevccu serves on every simulated
 // interface from one shared method table although the catalogue (read from
 // the CCU firmware) does not list them for that process: the system
@@ -42,6 +32,16 @@ var sharedMuxExtensions = []string{
 	"system.methodSignature",
 }
 
+// TestInterfaceProcessConformance runs go-hmrpc's read-only contract
+// checks against the simulated interface processes. The checks pin what
+// a real CCU answers: the method list each process advertises, the shape
+// of device and paramset descriptions, and fault -2 for an unknown
+// device. The simulator implements part of each process, so the method
+// list must hold only methods the process serves, not all of them. It runs
+// with the realistic fault codes; its default answers every failure with -1.
+//
+// The BIN-RPC (CUxD) listener is not checked: the method catalogue
+// knows no CUxD process.
 func TestInterfaceProcessConformance(t *testing.T) {
 	v := startInterfaceCCU(t, virtualccu.Realism{FaultCodes: true})
 	for _, tc := range []struct {

@@ -67,6 +67,10 @@ type binrpcRemote struct {
 }
 
 func (r binrpcRemote) Call(ctx context.Context, method string, params []value.Value) (value.Value, error) {
+	if method == "system.multicall" {
+		// A batch the dispatcher built is already the envelope.
+		return r.client.Call(ctx, method, params...)
+	}
 	if params == nil {
 		params = []value.Value{}
 	}
@@ -108,7 +112,9 @@ func newRemote(url string) remoteCaller {
 		}
 		return binrpcRemote{url: url, client: client}
 	}
-	client, err := xmlrpc.NewClient(url, xmlrpc.WithHTTPClient(&http.Client{Timeout: callbackTimeout}))
+	client, err := xmlrpc.NewClient(url, xmlrpc.WithHTTPClient(&http.Client{Timeout: callbackTimeout}),
+		// A string a client stored in UTF-8 reaches the receiver intact.
+		xmlrpc.WithCharacterReferences())
 	if err != nil {
 		return unreachableRemote{url: url, err: err}
 	}

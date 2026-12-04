@@ -94,7 +94,9 @@ func NewServer(cfg ServerConfig) *Server {
 		logicCfg:    cfg.LogicConfig,
 	}
 	s.ready.Store(true)
-	s.handler = xmlrpc.NewServer(s.rpcHandler(), xmlrpc.WithLogger(logger))
+	// A string a client stored in UTF-8 (a name, metadata) is answered as
+	// character references rather than refused with HTTP 500.
+	s.handler = xmlrpc.NewServer(s.rpcHandler(), xmlrpc.WithLogger(logger), xmlrpc.WithResponseCharacterReferences())
 	s.registerMethods()
 	return s
 }

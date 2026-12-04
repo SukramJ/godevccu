@@ -17,8 +17,9 @@ is excluded from the stability promise.
   `hmrpc.Fault`, whose `Code` is an `hmrpc.FaultCode` and whose
   `Error()` reads `fault <code>: <message>`.
 - The wire follows the CCU more closely: XML-RPC answers and callbacks
-  are ISO-8859-1 (declaration and `Content-Type`), a string outside
-  ISO-8859-1 cannot be sent, integers are `<int>`, a whole double keeps
+  are ISO-8859-1 (declaration and `Content-Type`); a character outside
+  ISO-8859-1 goes out as a numeric character reference (`&#8364;`), so a
+  string a client stored in UTF-8 still comes back intact. Integers are `<int>`, a whole double keeps
   its `.0`, `system.listMethods` lists `system.methodSignature`, a void
   result inside `system.multicall` is `true`, and the BIN-RPC listener
   serves several requests per connection.
@@ -40,6 +41,9 @@ is excluded from the stability promise.
 
 ### Fixed
 
+- With `Realism.BatchEvents` on the BIN-RPC (CUxD) transport, a batch of
+  events went out as a `system.multicall` whose only sub-call was another
+  `system.multicall`; it is now wrapped once.
 - With `Realism.BatchEvents`, a receiver that accepted a batch of
   events was dropped right after it; it now stays registered.
 

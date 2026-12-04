@@ -288,3 +288,43 @@ func TestBINRPCDeregistrationStopsCallbacks(t *testing.T) {
 		t.Errorf("a deregistered callback must receive nothing further: %d → %d events", before, after)
 	}
 }
+
+// TestBINRPCBatchedEventsAreWrappedOnce pins that a batch of events goes
+// out in one system.multicall envelope, not in an envelope whose only
+// sub-call is another system.multicall.
+func TestBINRPCBatchedEventsAreWrappedOnce(t *testing.T) {
+	v, err := virtualccu.New(virtualccu.Config{
+		Host:        "127.0.0.1",
+		XMLRPCPort:  virtualccu.EphemeralPort,
+		JSONRPCPort: virtualccu.EphemeralPort,
+		BINRPCPort:  virtualccu.EphemeralPort,
+		Devices:     []string{"HM-LC-Bl1-FM"},
+		Realism:     virtualccu.Realism{BatchEvents: true},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := v.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() { _ = v.Stop() })
+	sink := newCallbackSink(t)
+	client := newBINRPCClient(t, v.BINRPCAddr().String())
+	if _, err := client.Call(context.Background(), "init",
+		value.String("xmlrpc_bin://"+sink.addr), value.String("consumer-CUxD"),
+	); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	for _, level := range []float64{0.1, 0.2, 0.3} {
+		if err := v.SimulateDeviceEvent("VCU0000045:1", "LEVEL", level); err != nil {
+			t.Fatalf("SimulateDeviceEvent: %v", err)
+		}
+	}
+	sink.waitForSubCall(t, "event")
+	sink.requireEveryCallbackWasWrapped(t)
+	for _, sc := range sink.unwrap(t) {
+		if sc.method == "system.multicall" {
+			t.Fatal("a callback envelope carries another system.multicall as its sub-call")
+		}
+	}
+}
