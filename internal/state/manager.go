@@ -15,8 +15,9 @@ import (
 	"sukramj.dev/godevccu/internal/hmconst"
 )
 
-// SysVarCallback is fired when a system variable value changes.
-type SysVarCallback func(name string, value any)
+// SysVarCallback is fired when a system variable value is set. sv is
+// a copy taken under the manager lock right after the write.
+type SysVarCallback func(sv SystemVariable)
 
 // ProgramCallback is fired when a program is executed.
 type ProgramCallback func(id int, success bool)
@@ -329,11 +330,26 @@ func (m *Manager) SetSystemVariable(name string, value any) bool {
 	}
 	sv.Value = value
 	sv.Timestamp = nowFloat()
+	snapshot := *sv
 	cbs := append([]SysVarCallback(nil), m.sysvarCallbacks...)
 	m.mu.Unlock()
 	for _, cb := range cbs {
-		safeCallSysVar(cb, name, value)
+		safeCallSysVar(cb, snapshot)
 	}
+	return true
+}
+
+// SetSystemVariableValueList replaces the value list of the named
+// sysvar. It fires no callback: a structure change is not a value
+// change.
+func (m *Manager) SetSystemVariableValueList(name, valueList string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sv, ok := m.sysvarByName[name]
+	if !ok {
+		return false
+	}
+	sv.ValueList = valueList
 	return true
 }
 
@@ -816,9 +832,9 @@ func randomID(n int) string {
 
 // safeCallSysVar invokes cb but recovers from panics so a faulty
 // observer cannot wedge the manager.
-func safeCallSysVar(cb SysVarCallback, name string, value any) {
+func safeCallSysVar(cb SysVarCallback, sv SystemVariable) {
 	defer func() { _ = recover() }()
-	cb(name, value)
+	cb(sv)
 }
 
 // safeCallProgram is the program callback equivalent of

@@ -25,6 +25,18 @@ var extensionMethods = map[string]methodMeta{
 	"SysVar.setString":         {level: "USER", info: "Setzt den Wert einer Systemvariable vom Typ Zeichenkette (godevccu-Erweiterung)"},
 }
 
+// nightlyMethods are CCU methods newer than go-hmrpc's catalogue, with
+// the LEVEL and INFO of their methods.conf entries (OpenCCU-Base
+// 29a8db15, src/webui/www/api/methods.conf:637-663). They are kept
+// apart from extensionMethods because the CCU defines them; drop an
+// entry once the catalogue has it.
+var nightlyMethods = map[string]methodMeta{
+	"ValueChange.subscribe":   {level: "USER", info: `Meldet einen Client für die Wertänderungen von Systemvariablen (oder anderen Objekten) an (Long Polling); optional: ids (Standard "sysvars"), maxWait, minWait [ms]`},
+	"ValueChange.poll":        {level: "USER", info: "Wartet auf Wertänderungen der Objekte eines Clients und liefert alle seit der letzten Abfrage"},
+	"ValueChange.getValues":   {level: "USER", info: `Liefert die aktuellen Werte der Objekte eines Clients; optional: ids (Standard "sysvars")`},
+	"ValueChange.unsubscribe": {level: "USER", info: "Meldet einen Client für Wertänderungen ab"},
+}
+
 // defaultMethodLevel is what a method in neither table reports; USER is
 // the CCU's most common level.
 const defaultMethodLevel = "USER"
@@ -32,6 +44,9 @@ const defaultMethodLevel = "USER"
 // metaFor returns the level and description for a method name.
 func metaFor(name string) methodMeta {
 	if m, ok := extensionMethods[name]; ok {
+		return m
+	}
+	if m, ok := nightlyMethods[name]; ok {
 		return m
 	}
 	if m, ok := jsonrpc.Lookup(name); ok {

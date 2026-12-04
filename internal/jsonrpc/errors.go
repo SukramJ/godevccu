@@ -61,3 +61,7 @@ func ErrObject(kind string, id any) *Error {
 	return &Error{Code: ErrObjectNotFound, Message: fmt.Sprintf("%s not found: %v", kind, id)}
 }
 func ErrOperation(message string) *Error { return &Error{Code: ErrInvalidOperation, Message: message} }
+
+// ErrCCU carries a CCU error code (a positive number) that both error
+// models send unchanged.
+func ErrCCU(code int, message string) *Error { return &Error{Code: code, Message: message} }

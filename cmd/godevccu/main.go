@@ -45,6 +45,7 @@ func run() error {
 	auth := flag.Bool("auth", true, "require authentication on JSON-RPC")
 	persistence := flag.Bool("persistence", false, "persist paramset values to disk")
 	defaults := flag.Bool("defaults", false, "seed default programs/sysvars/rooms/functions")
+	valueChange := flag.Bool("value-change", true, "serve the ValueChange.* JSON-RPC methods (long polling of system variable values); false models a CCU without them")
 	logic := flag.Bool("logic", false, "enable device behaviour simulators (HM-Sec-SC-2, HM-Sen-MDIR-WM55)")
 	debug := flag.Bool("debug", false, "enable debug logging")
 	showVersion := flag.Bool("version", false, "print godevccu version and exit")
@@ -94,6 +95,7 @@ func run() error {
 	cfg.Persistence = *persistence
 	cfg.SetupDefaults = *defaults
 	cfg.EnableLogic = *logic
+	cfg.DisableValueChange = !*valueChange
 	if *devices != "" {
 		cfg.Devices = splitList(*devices)
 	}

@@ -19,9 +19,11 @@ import "fmt"
 //
 // Codes and message wording are taken from the firmware:
 // www/api/eq3/jsonrpc.tcl (100/102/103), www/api/homematic.cgi
-// (400/401/402) and www/api/eq3/hmscript.tcl (500). Nothing beyond
-// those seven exists in the firmware, so nothing beyond them is
-// modelled here.
+// (400/401/402) and www/api/eq3/hmscript.tcl (500). Single methods
+// raise their own codes as well — the ValueChange methods answer 404,
+// 406 and 409 (OpenCCU-Base 29a8db15, methods/valuechange/*.tcl); a
+// handler sends such a code with [ErrCCU], and it passes through
+// unchanged.
 const (
 	// CCUErrInvalidRequest — the body could not be parsed.
 	CCUErrInvalidRequest = 100
@@ -47,6 +49,10 @@ const ccuErrorName = "JSONRPCError"
 // the generic invalid-request code, which is what the firmware answers
 // when it cannot make sense of a call.
 func ccuCodeFor(code int) int {
+	if code > 0 {
+		// Already a CCU code (ErrCCU).
+		return code
+	}
 	switch code {
 	case ErrParseError, ErrInvalidRequest:
 		return CCUErrInvalidRequest

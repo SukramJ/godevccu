@@ -133,8 +133,9 @@ func (m *Manager) Logout(id string) bool {
 	return true
 }
 
-// Renew swaps the old session for a new one, preserving permissions.
-// OpenCCU returns a new session id on renewal; we mirror that.
+// Renew extends a live session and returns its id, which stays the
+// same: a client keeps using the id it logged in with. Returns "" for
+// a missing or expired session (the expired one is removed).
 func (m *Manager) Renew(id string) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -145,21 +146,8 @@ func (m *Manager) Renew(id string) string {
 		}
 		return ""
 	}
-	newID := mintID()
-	now := time.Now()
-	perms := make(map[string]struct{}, len(s.Permissions))
-	for p := range s.Permissions {
-		perms[p] = struct{}{}
-	}
-	m.sessions[newID] = &Session{
-		ID:          newID,
-		Username:    s.Username,
-		CreatedAt:   now,
-		LastAccess:  now,
-		Permissions: perms,
-	}
-	delete(m.sessions, id)
-	return newID
+	s.Touch()
+	return id
 }
 
 // Validate checks whether id refers to a live session. When auth is
