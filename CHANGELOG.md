@@ -12,7 +12,7 @@ is excluded from the stability promise.
 ### Changed
 
 - **Breaking:** the XML-RPC and BIN-RPC wire layer is now the module
-  `sukramj.dev/go-hmrpc`; godevccu's own `internal/xmlrpc` and
+  `sukramj.dev/go-hmrpc` (v0.2.6, a new direct dependency, MIT); godevccu's own `internal/xmlrpc` and
   `internal/binrpc` are gone. `godevccu.Fault` is now an alias of
   `hmrpc.Fault`, whose `Code` is an `hmrpc.FaultCode` and whose
   `Error()` reads `fault <code>: <message>`.
