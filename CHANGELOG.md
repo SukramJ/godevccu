@@ -9,6 +9,8 @@ is excluded from the stability promise.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-04
+
 ### Changed
 
 - **Breaking:** the XML-RPC and BIN-RPC wire layer is now the module
