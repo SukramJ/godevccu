@@ -25,6 +25,18 @@ is excluded from the stability promise.
 - A callback receiver is dropped only when it cannot be reached or the
   connection breaks; an HTTP error status or an undecodable answer
   keeps it registered.
+- JSON-RPC `system.listMethods` takes each method's level and text from
+  go-hmrpc's method catalogue (generated from the CCU's `methods.conf`);
+  only godevccu's four extension methods keep their own. The answers are
+  unchanged: the old table matched the catalogue entry for entry.
+- `pkg/litefake` takes the scope names, the scope implications and the
+  error codes the client branches on from go-hmrpc's `occulited` package.
+
+### Added
+
+- `internal/virtualccu` runs go-hmrpc's conformance checks against the
+  simulated HmIP-RF and BidCos-RF processes. The methods godevccu lists
+  beyond what the CCU's processes serve are declared there.
 
 ### Fixed
 
