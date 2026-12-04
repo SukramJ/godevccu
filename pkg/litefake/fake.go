@@ -22,6 +22,8 @@ import (
 	"sync"
 	"time"
 
+	"sukramj.dev/go-hmrpc/occulited"
+
 	"sukramj.dev/godevccu/pkg/godevccu"
 )
 
@@ -310,7 +312,7 @@ func withDefaults(o Options) Options {
 		o.Devices = DefaultDevices()
 	}
 	if o.Tokens == nil {
-		o.Tokens = map[string][]string{DefaultToken: {scopeAll}}
+		o.Tokens = map[string][]string{DefaultToken: {occulited.ScopeAll}}
 	}
 	if o.HeartbeatInterval <= 0 {
 		o.HeartbeatInterval = DefaultHeartbeatInterval
@@ -485,7 +487,7 @@ func (f *Fake) readinessGate(next http.Handler) http.Handler {
 		}
 		w.Header().Set("Retry-After", "5")
 		if isAPIPath(r.URL.Path) {
-			writeError(w, http.StatusServiceUnavailable, "starting", "occulited is not answering yet")
+			writeError(w, http.StatusServiceUnavailable, occulited.CodeStarting, "occulited is not answering yet")
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")

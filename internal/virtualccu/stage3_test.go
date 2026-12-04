@@ -10,6 +10,7 @@ package virtualccu_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -17,9 +18,10 @@ import (
 	"testing"
 	"time"
 
+	hmrpc "sukramj.dev/go-hmrpc"
+	"sukramj.dev/go-hmrpc/value"
 	"sukramj.dev/godevccu/internal/ccu"
 	"sukramj.dev/godevccu/internal/virtualccu"
-	"sukramj.dev/godevccu/internal/xmlrpc"
 )
 
 // runScript posts a script to the /tclrega.exe endpoint and returns the
@@ -193,6 +195,44 @@ func TestFirmwareUpdateWalksItsStates(t *testing.T) {
 	}
 }
 
+// TestFirmwareUpdateInstallsTheAvailableVersion pins that a finished
+// update moves FIRMWARE to AVAILABLE_FIRMWARE, in the description and in
+// listDevices, so a client re-reading them sees the new version.
+func TestFirmwareUpdateInstallsTheAvailableVersion(t *testing.T) {
+	v := startRealistic(t, func(cfg *virtualccu.Config) {
+		cfg.Realism.Lifecycle = true
+	})
+	rpc := v.RPC()
+	root := anyDevice(t, rpc)
+	if err := v.SetDeviceFirmware(root, "1.0.0", "1.2.0"); err != nil {
+		t.Fatalf("SetDeviceFirmware: %v", err)
+	}
+	if d, _ := rpc.GetDeviceDescription(root); d["FIRMWARE"] != "1.0.0" || d["AVAILABLE_FIRMWARE"] != "1.2.0" {
+		t.Fatalf("staged description = %v / %v", d["FIRMWARE"], d["AVAILABLE_FIRMWARE"])
+	}
+	if !rpc.InstallFirmware(root) {
+		t.Fatal("InstallFirmware reported failure")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if d, _ := rpc.GetDeviceDescription(root); d["FIRMWARE"] == "1.2.0" {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if d, _ := rpc.GetDeviceDescription(root); d["FIRMWARE"] != "1.2.0" {
+		t.Fatalf("FIRMWARE after the update = %v, want 1.2.0", d["FIRMWARE"])
+	}
+	for _, d := range rpc.ListDevices() {
+		if d["ADDRESS"] == root && d["FIRMWARE"] != "1.2.0" {
+			t.Errorf("listDevices FIRMWARE = %v, want 1.2.0", d["FIRMWARE"])
+		}
+	}
+	if err := v.SetDeviceFirmware("XXX0000000", "1", ""); err == nil {
+		t.Error("SetDeviceFirmware accepted an unknown device")
+	}
+}
+
 // ─────────────────────────────────────────────────────────────────
 // Fault catalogue
 // ─────────────────────────────────────────────────────────────────
@@ -211,7 +251,7 @@ func TestFaultCodesClassifyFailures(t *testing.T) {
 	v := startRealistic(t, func(cfg *virtualccu.Config) {
 		cfg.Realism.FaultCodes = true
 	})
-	client := xmlrpc.NewClient("http://" + v.XMLRPCAddr().String() + "/")
+	client := newXMLRPCClient(t, "http://"+v.XMLRPCAddr().String()+"/")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -223,14 +263,14 @@ func TestFaultCodesClassifyFailures(t *testing.T) {
 	cases := []struct {
 		name   string
 		method string
-		args   []xmlrpc.Value
+		args   []value.Value
 		want   int
 	}{
 		{
 			// Live: "Unknown instance" (rfd) / "Invalid device" (HMIPServer).
 			name:   "unknown device",
 			method: "getDeviceDescription",
-			args:   []xmlrpc.Value{xmlrpc.StringValue("VCU0000404")},
+			args:   []value.Value{value.String("VCU0000404")},
 			want:   ccu.FaultUnknownDevice,
 		},
 		{
@@ -240,35 +280,35 @@ func TestFaultCodesClassifyFailures(t *testing.T) {
 			// tell: there is no paramset, the address is the problem.
 			name:   "paramset call on an unknown device",
 			method: "getParamset",
-			args:   []xmlrpc.Value{xmlrpc.StringValue("VCU0000404:1"), xmlrpc.StringValue("VALUES")},
+			args:   []value.Value{value.String("VCU0000404:1"), value.String("VALUES")},
 			want:   ccu.FaultUnknownDevice,
 		},
 		{
 			// Live: "Unknown paramset" (rfd) / "Unknown Paramset: <name>".
 			name:   "unknown paramset on a real channel",
 			method: "getParamset",
-			args:   []xmlrpc.Value{xmlrpc.StringValue(channel), xmlrpc.StringValue("NOSUCHSET")},
+			args:   []value.Value{value.String(channel), value.String("NOSUCHSET")},
 			want:   ccu.FaultUnknownParamset,
 		},
 		{
 			// Live: "Unknown parameter" / "Unknown Parameter for value key".
 			name:   "unknown parameter on a real channel",
 			method: "getValue",
-			args:   []xmlrpc.Value{xmlrpc.StringValue(channel), xmlrpc.StringValue("NOSUCHPARAM")},
+			args:   []value.Value{value.String(channel), value.String("NOSUCHPARAM")},
 			want:   ccu.FaultUnknownParameter,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := client.Call(ctx, tc.method, tc.args)
+			_, err := client.Call(ctx, tc.method, tc.args...)
 			if err == nil {
 				t.Fatalf("%s: expected a fault", tc.method)
 			}
-			fault, ok := err.(*xmlrpc.Fault)
+			fault, ok := errors.AsType[*hmrpc.Fault](err)
 			if !ok {
-				t.Fatalf("error type = %T, want *xmlrpc.Fault", err)
+				t.Fatalf("error type = %T, want *hmrpc.Fault", err)
 			}
-			if fault.Code != tc.want {
+			if int(fault.Code) != tc.want {
 				t.Errorf("fault code = %d (%q), want %d — a client classifies its retry "+
 					"behaviour by this number", fault.Code, fault.Message, tc.want)
 			}
@@ -278,14 +318,14 @@ func TestFaultCodesClassifyFailures(t *testing.T) {
 
 func TestGenericFaultCodeByDefault(t *testing.T) {
 	v := startRealistic(t, func(_ *virtualccu.Config) {})
-	client := xmlrpc.NewClient("http://" + v.XMLRPCAddr().String() + "/")
+	client := newXMLRPCClient(t, "http://"+v.XMLRPCAddr().String()+"/")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	_, err := client.Call(ctx, "getDeviceDescription", []xmlrpc.Value{xmlrpc.StringValue("VCU0000404")})
-	fault, ok := err.(*xmlrpc.Fault)
+	_, err := client.Call(ctx, "getDeviceDescription", value.String("VCU0000404"))
+	fault, ok := errors.AsType[*hmrpc.Fault](err)
 	if !ok {
-		t.Fatalf("error type = %T, want *xmlrpc.Fault", err)
+		t.Fatalf("error type = %T, want *hmrpc.Fault", err)
 	}
 	if fault.Code != ccu.FaultUnknownError {
 		t.Errorf("fault code = %d, want the established -1", fault.Code)

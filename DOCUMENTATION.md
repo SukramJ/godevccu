@@ -49,7 +49,7 @@ switches everything on (except `ServiceMessagesFault`, see below).
 | `Discovery` | SSDP on UDP 1900 plus `/upnp/basic_dev.cgi`. |
 | `BasicAuth` | HTTP basic authentication (realm `theRealm`) on the XML-RPC surface for non-loopback callers. The web API is deliberately exempt — it authenticates by session, as on a CCU. Requires `AuthEnabled`. |
 | `BackupAPI` | `/api/backup/*` and a backup that actually reaches "completed". |
-| `Lifecycle` | Pairing counts down (`getInstallMode` reports the remainder) and a firmware update walks `FIRMWARE_UPDATE_STATE` through its progression. |
+| `Lifecycle` | Pairing counts down (`getInstallMode` reports the remainder) and a firmware update walks `FIRMWARE_UPDATE_STATE` through its progression and, at `UP_TO_DATE`, moves `FIRMWARE` to `AVAILABLE_FIRMWARE`; stage a newer version with `SetDeviceFirmware(address, installed, available)`. |
 | `Ramps` | An actuator move reports a travelling `ACTIVITY_STATE` first and the idle state after the travel time. The value itself still lands immediately. |
 | `FaultCodes` | The HomeMatic fault catalogue (−2 unknown device, −3 unknown paramset, −5 unknown parameter or invalid value) instead of answering everything with −1, which clients read as "retryable". |
 | `NormalizeData` | Completes the embedded descriptions while loading: missing parameter `ID`s, `UNIT: null` (which serialises as `<nil/>`), mistyped BOOL defaults, empty firmware fields. The fixtures stay untouched. |
@@ -393,21 +393,24 @@ Authentication is required for every JSON-RPC method except:
 
 ## XML-RPC layer
 
-`internal/xmlrpc` contains:
+The wire is [go-hmrpc](https://github.com/SukramJ/go-hmrpc) (MIT), the
+Homematic RPC module openccu-loom also runs on, so the simulator does not
+carry its own reading of the protocol:
 
-- A **`Value` sum type** with the HomeMatic-relevant concretisations
-  (`IntValue`, `BoolValue`, `StringValue`, `DoubleValue`,
-  `DateTimeValue`, `Base64Value`, `StructValue`, `ArrayValue`,
-  `NilValue`).
-- **Encoder/decoder** in `decode.go` and `message.go`.
-- **`Mux`** for method dispatch including `system.listMethods`,
-  `system.methodHelp`, `system.multicall`.
-- **HTTP `Handler`** as an `http.Handler` adapter.
-- **`Client`** for outgoing
-  `event`/`newDevices`/`deleteDevices`/`listDevices` calls to
-  registered remotes.
-- **`FromAny` / `ToAny`** as a bridge to native Go structures
-  (`map[string]any`, slices, primitives).
+- **Values** are `sukramj.dev/go-hmrpc/value` (`value.Int`, `value.String`,
+  `value.Struct`, …); faults are `hmrpc.Fault` (re-exported as
+  `godevccu.Fault`).
+- **Dispatch** is an `hmrpc.Mux` (with `system.listMethods`,
+  `system.methodHelp`, `system.methodSignature`, `system.multicall`),
+  served by go-hmrpc's XML-RPC server. Fault injection wraps it as an
+  `hmrpc.Handler`; a dropped connection is `hmrpc.ErrDropConnection`.
+- **Callbacks** (`event`, `newDevices`, `deleteDevices`, …) to registered
+  remotes go out through go-hmrpc's XML-RPC and BIN-RPC clients.
+- Answers and callbacks are **ISO-8859-1**, as the CCU writes them; a
+  string with a character outside Latin-1 cannot be sent.
+- `internal/virtualccu/conformance_test.go` runs go-hmrpc's read-only
+  conformance checks (`hmrpctest.Conformance`, as a partial process)
+  against the simulated HmIP-RF and BidCos-RF processes.
 
 Implemented XML-RPC methods:
 
@@ -430,9 +433,10 @@ carrying the caller id back to the registered client, the way a real
 CCU lets a client match its own ping. Callers that pass no caller id
 get the bare `true` and no event.
 
-A callback receiver is only deregistered on a *transport* error. A
-fault is the client answering, so it stays registered and keeps
-receiving events — matching the CCU.
+A callback receiver is only deregistered when it cannot be reached
+(`hmrpc.ErrNoConnection`). A fault, an HTTP error or an undecodable answer
+is the client answering, so it stays registered and keeps receiving
+events — matching the CCU.
 
 While `Config.StartNotReady` is in effect the XML-RPC surface answers
 `503 CCU not ready yet`, not just the JSON-RPC web API: a booting CCU
@@ -442,10 +446,10 @@ refuses every remote API port.
 
 ## BIN-RPC layer (CUxD)
 
-`internal/binrpc` implements the HomeMatic BIN-RPC wire protocol —
+The simulator serves the HomeMatic BIN-RPC wire protocol —
 `xmlrpc_bin://`, the binary sibling of XML-RPC that CUxD speaks
-exclusively. It reuses `xmlrpc.Value`, since BIN-RPC carries the same
-value set and differs only in framing.
+exclusively — through go-hmrpc's BIN-RPC server and client. A connection
+stays open for further requests.
 
 **This is a deliberate, opt-in extension of the default behaviour.** The transport exists because the CUxD callback
 direction is otherwise untestable without real hardware.
@@ -637,10 +641,8 @@ jsonAddr := v.JSONRPCAddr().String()
 
 ### XML-RPC call via a standard client
 
-`godevccu` ships `internal/xmlrpc.Client`, which is used internally
-for callback pushes. External test clients (such as
-aiohomematic/gohomematic) can talk to the server using any XML-RPC
-library.
+Any XML-RPC library talks to the server; a Go test can use go-hmrpc's
+`xmlrpc.NewClient`, the client godevccu itself pushes callbacks with.
 
 ### Docker / OCI
 

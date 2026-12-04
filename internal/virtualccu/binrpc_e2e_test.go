@@ -21,9 +21,9 @@ import (
 	"testing"
 	"time"
 
-	"sukramj.dev/godevccu/internal/binrpc"
+	"sukramj.dev/go-hmrpc/binrpc"
+	"sukramj.dev/go-hmrpc/value"
 	"sukramj.dev/godevccu/internal/virtualccu"
-	"sukramj.dev/godevccu/internal/xmlrpc"
 )
 
 // callbackSink is a BIN-RPC listener standing in for a consumer's
@@ -70,7 +70,7 @@ func (s *callbackSink) handle(conn net.Conn) {
 	_ = binrpc.WriteResponse(sinkWriter(func(p []byte) (int, error) {
 		buf = append(buf, p...)
 		return len(p), nil
-	}), xmlrpc.StringValue(""))
+	}), value.String(""))
 	_, _ = conn.Write(buf)
 }
 
@@ -89,7 +89,7 @@ func (s *callbackSink) snapshot() []*binrpc.Request {
 // subCall is one unwrapped member of a system.multicall envelope.
 type subCall struct {
 	method string
-	params xmlrpc.ArrayValue
+	params value.Array
 }
 
 // unwrap flattens every recorded request into its sub-calls. A request
@@ -107,22 +107,22 @@ func (s *callbackSink) unwrap(t *testing.T) []subCall {
 		if len(r.Params) != 1 {
 			t.Fatalf("system.multicall takes exactly 1 param, got %d", len(r.Params))
 		}
-		members, ok := xmlrpc.AsArray(r.Params[0])
-		if !ok {
+		members, err := value.AsArray(r.Params[0])
+		if err != nil {
 			t.Fatalf("params[0] must be the sub-call array, got %v", r.Params[0])
 		}
 		for _, m := range members {
-			st, ok := xmlrpc.AsStruct(m)
-			if !ok {
+			st, err := value.AsStruct(m)
+			if err != nil {
 				t.Fatalf("sub-call must be a struct, got %v", m)
 			}
 			var sc subCall
 			for _, member := range st.Members {
 				switch member.Name {
 				case "methodName":
-					sc.method, _ = xmlrpc.AsString(member.Value)
+					sc.method, _ = value.AsString(member.Value)
 				case "params":
-					sc.params, _ = xmlrpc.AsArray(member.Value)
+					sc.params, _ = value.AsArray(member.Value)
 				}
 			}
 			out = append(out, sc)
@@ -210,13 +210,13 @@ func TestBINRPCListenerServesTheSameMethodSet(t *testing.T) {
 		t.Errorf("Config().BINRPCPort = %d must reflect the bound port %v", port, addr)
 	}
 
-	client := binrpc.NewClient(binrpc.URLScheme + addr.String())
-	res, err := client.Call(context.Background(), "listDevices", nil)
+	client := newBINRPCClient(t, addr.String())
+	res, err := client.Call(context.Background(), "listDevices")
 	if err != nil {
 		t.Fatalf("listDevices over BIN-RPC: %v", err)
 	}
-	arr, ok := xmlrpc.AsArray(res)
-	if !ok || len(arr) == 0 {
+	arr, err := value.AsArray(res)
+	if err != nil || len(arr) == 0 {
 		t.Fatalf("listDevices must answer with the device list over BIN-RPC too, got %v", res)
 	}
 }
@@ -229,11 +229,11 @@ func TestBINRPCCallbackArrivesAsMulticall(t *testing.T) {
 	sink := newCallbackSink(t)
 
 	const interfaceID = "consumer-CUxD"
-	client := binrpc.NewClient(binrpc.URLScheme + v.BINRPCAddr().String())
-	if _, err := client.Call(context.Background(), "init", []xmlrpc.Value{
-		xmlrpc.StringValue(binrpc.URLScheme + sink.addr),
-		xmlrpc.StringValue(interfaceID),
-	}); err != nil {
+	client := newBINRPCClient(t, v.BINRPCAddr().String())
+	if _, err := client.Call(context.Background(), "init",
+		value.String("xmlrpc_bin://"+sink.addr),
+		value.String(interfaceID),
+	); err != nil {
 		t.Fatalf("init over BIN-RPC: %v", err)
 	}
 
@@ -247,11 +247,11 @@ func TestBINRPCCallbackArrivesAsMulticall(t *testing.T) {
 	if len(got.params) != 4 {
 		t.Fatalf("event carries (interface_id, address, parameter, value), got %d params", len(got.params))
 	}
-	if id, _ := xmlrpc.AsString(got.params[0]); id != interfaceID {
+	if id, _ := value.AsString(got.params[0]); id != interfaceID {
 		t.Errorf("interface id = %q, want %q — it lives inside the sub-call, "+
 			"not in the envelope's params[0]", id, interfaceID)
 	}
-	if param, _ := xmlrpc.AsString(got.params[2]); param != "LEVEL" {
+	if param, _ := value.AsString(got.params[2]); param != "LEVEL" {
 		t.Errorf("parameter = %q, want LEVEL", param)
 	}
 }
@@ -262,11 +262,11 @@ func TestBINRPCDeregistrationStopsCallbacks(t *testing.T) {
 	v := startWithBINRPC(t)
 	sink := newCallbackSink(t)
 
-	callbackURL := binrpc.URLScheme + sink.addr
-	client := binrpc.NewClient(binrpc.URLScheme + v.BINRPCAddr().String())
-	if _, err := client.Call(context.Background(), "init", []xmlrpc.Value{
-		xmlrpc.StringValue(callbackURL), xmlrpc.StringValue("consumer-CUxD"),
-	}); err != nil {
+	callbackURL := "xmlrpc_bin://" + sink.addr
+	client := newBINRPCClient(t, v.BINRPCAddr().String())
+	if _, err := client.Call(context.Background(), "init",
+		value.String(callbackURL), value.String("consumer-CUxD"),
+	); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	if err := v.SimulateDeviceEvent("VCU0000045:1", "LEVEL", 0.5); err != nil {
@@ -276,7 +276,7 @@ func TestBINRPCDeregistrationStopsCallbacks(t *testing.T) {
 
 	// Deregister: URL only, second parameter omitted.
 	if _, err := client.Call(context.Background(), "init",
-		[]xmlrpc.Value{xmlrpc.StringValue(callbackURL)}); err != nil {
+		value.String(callbackURL)); err != nil {
 		t.Fatalf("deinit: %v", err)
 	}
 	before := sink.countSubCalls(t, "event")
@@ -286,5 +286,45 @@ func TestBINRPCDeregistrationStopsCallbacks(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if after := sink.countSubCalls(t, "event"); after != before {
 		t.Errorf("a deregistered callback must receive nothing further: %d → %d events", before, after)
+	}
+}
+
+// TestBINRPCBatchedEventsAreWrappedOnce pins that a batch of events goes
+// out in one system.multicall envelope, not in an envelope whose only
+// sub-call is another system.multicall.
+func TestBINRPCBatchedEventsAreWrappedOnce(t *testing.T) {
+	v, err := virtualccu.New(virtualccu.Config{
+		Host:        "127.0.0.1",
+		XMLRPCPort:  virtualccu.EphemeralPort,
+		JSONRPCPort: virtualccu.EphemeralPort,
+		BINRPCPort:  virtualccu.EphemeralPort,
+		Devices:     []string{"HM-LC-Bl1-FM"},
+		Realism:     virtualccu.Realism{BatchEvents: true},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := v.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() { _ = v.Stop() })
+	sink := newCallbackSink(t)
+	client := newBINRPCClient(t, v.BINRPCAddr().String())
+	if _, err := client.Call(context.Background(), "init",
+		value.String("xmlrpc_bin://"+sink.addr), value.String("consumer-CUxD"),
+	); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	for _, level := range []float64{0.1, 0.2, 0.3} {
+		if err := v.SimulateDeviceEvent("VCU0000045:1", "LEVEL", level); err != nil {
+			t.Fatalf("SimulateDeviceEvent: %v", err)
+		}
+	}
+	sink.waitForSubCall(t, "event")
+	sink.requireEveryCallbackWasWrapped(t)
+	for _, sc := range sink.unwrap(t) {
+		if sc.method == "system.multicall" {
+			t.Fatal("a callback envelope carries another system.multicall as its sub-call")
+		}
 	}
 }

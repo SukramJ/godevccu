@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"sukramj.dev/go-hmrpc/occulited"
 )
 
 // Heating groups (/api/system/v1/groups): each group is a virtual device
@@ -277,7 +279,7 @@ func (f *Fake) handleGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	if !ok || !found {
-		writeError(w, http.StatusNotFound, "unknown-group", "no such group")
+		writeError(w, http.StatusNotFound, occulited.CodeUnknownGroup, "no such group")
 		return
 	}
 	writeJSON(w, http.StatusOK, d)
@@ -368,7 +370,7 @@ func (f *Fake) handleGroupUpdate(w http.ResponseWriter, r *http.Request) {
 	g, found := s.groups[id]
 	if !found {
 		s.mu.Unlock()
-		writeError(w, http.StatusNotFound, "unknown-group", "no such group")
+		writeError(w, http.StatusNotFound, occulited.CodeUnknownGroup, "no such group")
 		return
 	}
 	if body.Name != nil {
@@ -404,7 +406,7 @@ func (f *Fake) handleGroupDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	if !found {
-		writeError(w, http.StatusNotFound, "unknown-group", "no such group")
+		writeError(w, http.StatusNotFound, occulited.CodeUnknownGroup, "no such group")
 		return
 	}
 	writeJSON(w, http.StatusOK, groupDeleted{Deleted: g.ID, FormerMembers: former})

@@ -16,7 +16,9 @@ Goals:
 1. **Stable default wire-level behaviour** over both XML-RPC and
    JSON-RPC. Clients (aiohomematic, gohomematic, openccu-loom) test
    against the default run; change it only deliberately and say so in
-   the CHANGELOG. `internal/binrpc` is one deliberate extension: it
+   the CHANGELOG. The XML-RPC and BIN-RPC wire is go-hmrpc's
+   (`sukramj.dev/go-hmrpc`): a protocol fix belongs there, not here.
+   The BIN-RPC listener is one deliberate extension: it
    models real CUxD over BIN-RPC — including its `system.multicall`
    callback envelope. Keep it opt-in (`Config.BINRPCPort`) so a default
    run is unchanged.
@@ -82,8 +84,6 @@ mapping only explains where existing behaviour came from):
 | godevccu                       | origin in pydevccu                |
 |--------------------------------|-----------------------------------|
 | `internal/hmconst`             | `pydevccu/const.py`               |
-| `internal/xmlrpc`              | `xmlrpc.server` / `xmlrpc.client` |
-| `internal/binrpc`              | — (no pydevccu counterpart)       |
 | `internal/ccu`                 | `pydevccu/ccu.py`                 |
 | `internal/state`               | `pydevccu/state/`                 |
 | `internal/session`             | `pydevccu/session.py`             |
@@ -103,7 +103,7 @@ mapping only explains where existing behaviour came from):
   of its own.
 - **Logging**: `log/slog`. Configure via `slog.SetDefault`.
 - **Errors**: `fmt.Errorf("…: %w", err)` for wrapping. Sentinels
-  (`ccu.ErrRPC`, `xmlrpc.Fault`) instead of string comparisons.
+  (`ccu.ErrRPC`, `hmrpc.Fault`) instead of string comparisons.
 - **Tests**: every new piece of functionality needs a test. End-to-end
   tests belong in `internal/virtualccu/virtualccu_test.go`.
 - **Goroutines**: every goroutine must be cancellable through a

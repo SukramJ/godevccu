@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"sukramj.dev/go-hmrpc/occulited"
 )
 
 // Add-on notices.
@@ -79,7 +81,7 @@ func (f *Fake) noticeRoutes(mux *http.ServeMux) {
 func (f *Fake) noticeAddon(w http.ResponseWriter, r *http.Request) bool {
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", "the addon's control token is required")
+		writeError(w, http.StatusUnauthorized, occulited.CodeUnauthenticated, "the addon's control token is required")
 		return false
 	}
 	s := f.notices
@@ -87,7 +89,7 @@ func (f *Fake) noticeAddon(w http.ResponseWriter, r *http.Request) bool {
 	valid := token == s.token
 	s.mu.Unlock()
 	if !valid {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", "unknown addon control token")
+		writeError(w, http.StatusUnauthorized, occulited.CodeUnauthenticated, "unknown addon control token")
 		return false
 	}
 	return true

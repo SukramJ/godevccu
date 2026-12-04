@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"sukramj.dev/godevccu/internal/xmlrpc"
+	"sukramj.dev/go-hmrpc/value"
 )
 
 // Asynchronous, batched event delivery.
@@ -127,27 +127,27 @@ func (d *dispatcher) deliver(batch []pendingEvent) bool {
 
 	if len(batch) == 1 {
 		_, err := d.client.Call(ctx, "event", eventParams(batch[0]))
-		return !xmlrpc.IsTransport(err)
+		return !isTransportFailure(err)
 	}
 
-	calls := make(xmlrpc.ArrayValue, 0, len(batch))
+	calls := make(value.Array, 0, len(batch))
 	for _, ev := range batch {
-		calls = append(calls, xmlrpc.StructValue{Members: []xmlrpc.Member{
-			{Name: "methodName", Value: xmlrpc.StringValue("event")},
-			{Name: "params", Value: xmlrpc.ArrayValue(eventParams(ev))},
+		calls = append(calls, value.Struct{Members: []value.Member{
+			{Name: "methodName", Value: value.String("event")},
+			{Name: "params", Value: value.Array(eventParams(ev))},
 		}})
 	}
-	_, err := d.client.Call(ctx, "system.multicall", []xmlrpc.Value{calls})
-	return !xmlrpc.IsTransport(err)
+	_, err := d.client.Call(ctx, "system.multicall", []value.Value{calls})
+	return !isTransportFailure(err)
 }
 
 // eventParams renders one event as its XML-RPC argument list.
-func eventParams(ev pendingEvent) []xmlrpc.Value {
-	return []xmlrpc.Value{
-		xmlrpc.StringValue(ev.interfaceID),
-		xmlrpc.StringValue(ev.address),
-		xmlrpc.StringValue(ev.valueKey),
-		xmlrpc.FromAny(ev.value),
+func eventParams(ev pendingEvent) []value.Value {
+	return []value.Value{
+		value.String(ev.interfaceID),
+		value.String(ev.address),
+		value.String(ev.valueKey),
+		toValue(ev.value),
 	}
 }
 

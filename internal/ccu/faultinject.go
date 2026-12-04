@@ -8,7 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"sukramj.dev/godevccu/internal/xmlrpc"
+	hmrpc "sukramj.dev/go-hmrpc"
+	"sukramj.dev/go-hmrpc/value"
 )
 
 // Fault injection.
@@ -29,7 +30,7 @@ type FaultRule struct {
 	// negative number every call until [Server.ClearFaults].
 	Times int
 	// Fault, when set, is answered instead of dispatching the call.
-	Fault *xmlrpc.Fault
+	Fault *hmrpc.Fault
 	// Delay holds the call back before it is answered (or before the
 	// other effects of the rule apply).
 	Delay time.Duration
@@ -105,8 +106,23 @@ func (f *faultInjector) take(method string) (*FaultRule, <-chan struct{}) {
 	return nil, nil
 }
 
+// rpcHandler is the handler every transport of the server serves: it
+// applies the fault rules to the top-level call, then dispatches it
+// through the mux. Calls inside a system.multicall reach the mux
+// directly, so a rule matches the batch, not its members.
+func (s *Server) rpcHandler() hmrpc.Handler {
+	return hmrpc.HandlerFunc(func(ctx context.Context, method string, params []value.Value) (value.Value, error) {
+		if err := s.intercept(ctx, method); err != nil {
+			return nil, err
+		}
+		return s.mux.ServeRPC(ctx, method, params)
+	})
+}
+
 // intercept applies the first matching rule to a call before it is
-// dispatched. It is the [xmlrpc.Handler.Intercept] of the server.
+// dispatched. A rule that drops the call returns
+// [hmrpc.ErrDropConnection], which makes every server close the
+// connection without an answer.
 func (s *Server) intercept(ctx context.Context, method string) error {
 	rule, release := s.faults.take(method)
 	if rule == nil {
@@ -118,9 +134,9 @@ func (s *Server) intercept(ctx context.Context, method string) error {
 		select {
 		case <-timer.C:
 		case <-ctx.Done():
-			return xmlrpc.ErrDropConnection
+			return hmrpc.ErrDropConnection
 		case <-release:
-			return xmlrpc.ErrDropConnection
+			return hmrpc.ErrDropConnection
 		}
 	}
 	switch {
@@ -130,13 +146,13 @@ func (s *Server) intercept(ctx context.Context, method string) error {
 		case <-ctx.Done():
 		case <-release:
 		}
-		return xmlrpc.ErrDropConnection
+		return hmrpc.ErrDropConnection
 	case rule.CloseConnection:
 		s.logger.Debug("ccu: injected connection close", "method", method)
-		return xmlrpc.ErrDropConnection
+		return hmrpc.ErrDropConnection
 	case rule.Fault != nil:
 		s.logger.Debug("ccu: injected fault", "method", method, "code", rule.Fault.Code)
-		return &xmlrpc.Fault{Code: rule.Fault.Code, Message: rule.Fault.Message}
+		return &hmrpc.Fault{Code: rule.Fault.Code, Message: rule.Fault.Message}
 	}
 	return nil
 }

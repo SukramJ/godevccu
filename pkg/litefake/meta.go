@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+
+	"sukramj.dev/go-hmrpc/occulited"
 )
 
 // Metadata API.
@@ -251,7 +253,7 @@ func (s *metaStore) mutate(ifMatch *int, fn func(tx *metaTx) error) (revision in
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if ifMatch != nil && *ifMatch != s.revision {
-		return s.revision, false, metaErrf(http.StatusConflict, "revision-conflict",
+		return s.revision, false, metaErrf(http.StatusConflict, occulited.CodeRevisionConflict,
 			"the store is at revision %d, not %d", s.revision, *ifMatch)
 	}
 	tx := &metaTx{st: s.state.clone()}
@@ -391,7 +393,7 @@ func cleanName(name string) (string, error) {
 func splitRef(ref string) error {
 	iface, addr, ok := strings.Cut(ref, ".")
 	if !ok || iface == "" || addr == "" {
-		return metaErrf(http.StatusNotFound, "unknown-object", "no such object: %s", ref)
+		return metaErrf(http.StatusNotFound, occulited.CodeUnknownObject, "no such object: %s", ref)
 	}
 	return nil
 }
@@ -536,7 +538,7 @@ func (tx *metaTx) patchObject(ref string, p objectPatch) error {
 
 func (tx *metaTx) deleteObject(ref string) error {
 	if _, ok := tx.st.objects[ref]; !ok {
-		return metaErrf(http.StatusNotFound, "unknown-object", "no such object: %s", ref)
+		return metaErrf(http.StatusNotFound, occulited.CodeUnknownObject, "no such object: %s", ref)
 	}
 	delete(tx.st.objects, ref)
 	return nil
@@ -546,7 +548,7 @@ func (tx *metaTx) deleteObject(ref string) error {
 func (tx *metaTx) setOrphaned(ref string, orphaned bool) error {
 	o, ok := tx.st.objects[ref]
 	if !ok {
-		return metaErrf(http.StatusNotFound, "unknown-object", "no such object: %s", ref)
+		return metaErrf(http.StatusNotFound, occulited.CodeUnknownObject, "no such object: %s", ref)
 	}
 	o.Orphaned = orphaned
 	return nil
@@ -948,7 +950,7 @@ func decodeMember[T any](m map[string]json.RawMessage, key string, into *T) erro
 func parseObjectPatch(m map[string]json.RawMessage, replace bool) (objectPatch, error) {
 	p := objectPatch{replace: replace}
 	if _, ok := m["orphaned"]; ok {
-		return p, metaErrf(http.StatusForbidden, "forbidden", "orphaned is maintained by the box")
+		return p, metaErrf(http.StatusForbidden, occulited.CodeForbidden, "orphaned is maintained by the box")
 	}
 	if err := onlyMembers(m, "name", "enums", "meta"); err != nil {
 		return p, err
@@ -980,7 +982,7 @@ func parseObjectPatch(m map[string]json.RawMessage, replace bool) (objectPatch, 
 }
 
 func (f *Fake) handleMetaSnapshot(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := f.authorize(w, r, "meta:read", false); !ok {
+	if _, _, ok := f.authorize(w, r, occulited.ScopeMetaRead, false); !ok {
 		return
 	}
 	var doc Document
@@ -997,7 +999,7 @@ type objectsAnswer struct {
 // orphaned= filters. enum= is a subtree query: an object matches when
 // it holds the path itself or any path below it.
 func (f *Fake) handleMetaObjects(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := f.authorize(w, r, "meta:read", false); !ok {
+	if _, _, ok := f.authorize(w, r, occulited.ScopeMetaRead, false); !ok {
 		return
 	}
 	q := r.URL.Query()
@@ -1046,7 +1048,7 @@ type objectAnswer struct {
 }
 
 func (f *Fake) handleMetaObject(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := f.authorize(w, r, "meta:read", false); !ok {
+	if _, _, ok := f.authorize(w, r, occulited.ScopeMetaRead, false); !ok {
 		return
 	}
 	ref := r.PathValue("ref")
@@ -1057,14 +1059,14 @@ func (f *Fake) handleMetaObject(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 	if ans == nil {
-		writeMetaError(w, metaErrf(http.StatusNotFound, "unknown-object", "no such object: %s", ref))
+		writeMetaError(w, metaErrf(http.StatusNotFound, occulited.CodeUnknownObject, "no such object: %s", ref))
 		return
 	}
 	writeJSON(w, http.StatusOK, ans)
 }
 
 func (f *Fake) handleMetaObjectWrite(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := f.authorize(w, r, "meta:write", false); !ok {
+	if _, _, ok := f.authorize(w, r, occulited.ScopeMetaWrite, false); !ok {
 		return
 	}
 	m, err := readBody(r)
@@ -1087,7 +1089,7 @@ func (f *Fake) handleMetaObjectWrite(w http.ResponseWriter, r *http.Request) {
 }
 
 func (f *Fake) handleMetaObjectDelete(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := f.authorize(w, r, "meta:write", false); !ok {
+	if _, _, ok := f.authorize(w, r, occulited.ScopeMetaWrite, false); !ok {
 		return
 	}
 	ref := r.PathValue("ref")
@@ -1098,7 +1100,7 @@ func (f *Fake) handleMetaObjectDelete(w http.ResponseWriter, r *http.Request) {
 // handleMetaBulk applies {set: {ref: patch}, delete: [ref]} atomically
 // under one revision.
 func (f *Fake) handleMetaBulk(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := f.authorize(w, r, "meta:write", false); !ok {
+	if _, _, ok := f.authorize(w, r, occulited.ScopeMetaWrite, false); !ok {
 		return
 	}
 	m, err := readBody(r)
@@ -1151,7 +1153,7 @@ type enumsAnswer struct {
 }
 
 func (f *Fake) handleMetaEnums(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := f.authorize(w, r, "meta:read", false); !ok {
+	if _, _, ok := f.authorize(w, r, occulited.ScopeMetaRead, false); !ok {
 		return
 	}
 	var ans enumsAnswer
@@ -1169,7 +1171,7 @@ type treeAnswer struct {
 }
 
 func (f *Fake) handleMetaEnumTree(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := f.authorize(w, r, "meta:read", false); !ok {
+	if _, _, ok := f.authorize(w, r, occulited.ScopeMetaRead, false); !ok {
 		return
 	}
 	id := r.PathValue("enum")
@@ -1187,7 +1189,7 @@ func (f *Fake) handleMetaEnumTree(w http.ResponseWriter, r *http.Request) {
 }
 
 func (f *Fake) handleMetaEnumCreate(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := f.authorize(w, r, "meta:write", false); !ok {
+	if _, _, ok := f.authorize(w, r, occulited.ScopeMetaWrite, false); !ok {
 		return
 	}
 	m, err := readBody(r)
@@ -1211,7 +1213,7 @@ func (f *Fake) handleMetaEnumCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (f *Fake) handleMetaEnumPatch(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := f.authorize(w, r, "meta:write", false); !ok {
+	if _, _, ok := f.authorize(w, r, occulited.ScopeMetaWrite, false); !ok {
 		return
 	}
 	m, err := readBody(r)
@@ -1232,7 +1234,7 @@ func (f *Fake) handleMetaEnumPatch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (f *Fake) handleMetaEnumDelete(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := f.authorize(w, r, "meta:write", false); !ok {
+	if _, _, ok := f.authorize(w, r, occulited.ScopeMetaWrite, false); !ok {
 		return
 	}
 	id := r.PathValue("enum")
@@ -1258,7 +1260,7 @@ func optionalString(m map[string]json.RawMessage, key string) (present bool, val
 }
 
 func (f *Fake) handleMetaNodeCreate(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := f.authorize(w, r, "meta:write", false); !ok {
+	if _, _, ok := f.authorize(w, r, occulited.ScopeMetaWrite, false); !ok {
 		return
 	}
 	m, err := readBody(r)
@@ -1297,7 +1299,7 @@ func (f *Fake) handleMetaNodeCreate(w http.ResponseWriter, r *http.Request) {
 // handleMetaNodePatch updates a node addressed by its path relative to
 // the enum in the URL; a parent member moves it (null: to the root).
 func (f *Fake) handleMetaNodePatch(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := f.authorize(w, r, "meta:write", false); !ok {
+	if _, _, ok := f.authorize(w, r, occulited.ScopeMetaWrite, false); !ok {
 		return
 	}
 	m, err := readBody(r)
@@ -1332,7 +1334,7 @@ func (f *Fake) handleMetaNodePatch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (f *Fake) handleMetaNodeDelete(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := f.authorize(w, r, "meta:write", false); !ok {
+	if _, _, ok := f.authorize(w, r, occulited.ScopeMetaWrite, false); !ok {
 		return
 	}
 	enum, rel := r.PathValue("enum"), r.PathValue("path")

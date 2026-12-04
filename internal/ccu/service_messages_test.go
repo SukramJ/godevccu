@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"sukramj.dev/godevccu/internal/xmlrpc"
+	"sukramj.dev/go-hmrpc/value"
 )
 
 // TestGetServiceMessagesUnit verifies that RPCFunctions.GetServiceMessages
@@ -33,12 +33,12 @@ func TestGetServiceMessagesUnit(t *testing.T) {
 func TestGetServiceMessagesViaXMLRPC(t *testing.T) {
 	srv := newTestServer(t)
 	url := "http://" + srv.LocalAddr().String() + "/"
-	client := xmlrpc.NewClient(url)
+	client := newXMLRPCClient(t, url)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	v, err := client.Call(ctx, "getServiceMessages", nil)
+	v, err := client.Call(ctx, "getServiceMessages")
 	if err != nil {
 		t.Fatalf("getServiceMessages: %v", err)
 	}
@@ -47,9 +47,9 @@ func TestGetServiceMessagesViaXMLRPC(t *testing.T) {
 	}
 
 	// Top-level value must be an ArrayValue, not a StringValue.
-	outer, ok := xmlrpc.AsArray(v)
-	if !ok {
-		t.Fatalf("getServiceMessages: expected ArrayValue, got %T (%s)", v, xmlrpc.Stringify(v))
+	outer, err := value.AsArray(v)
+	if err != nil {
+		t.Fatalf("getServiceMessages: expected ArrayValue, got %T (%s)", v, value.Format(v))
 	}
 	if len(outer) == 0 {
 		t.Fatal("getServiceMessages: outer array is empty, expected at least one row")
@@ -57,10 +57,10 @@ func TestGetServiceMessagesViaXMLRPC(t *testing.T) {
 
 	// Each element of the outer array must itself be an ArrayValue.
 	for i, elem := range outer {
-		if _, ok := xmlrpc.AsArray(elem); !ok {
+		if _, err := value.AsArray(elem); err != nil {
 			t.Errorf("getServiceMessages: row %d is %T (%s), want ArrayValue",
-				i, elem, xmlrpc.Stringify(elem))
+				i, elem, value.Format(elem))
 		}
 	}
-	t.Logf("getServiceMessages: %d row(s), first row: %s", len(outer), xmlrpc.Stringify(outer[0]))
+	t.Logf("getServiceMessages: %d row(s), first row: %s", len(outer), value.Format(outer[0]))
 }

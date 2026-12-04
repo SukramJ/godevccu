@@ -17,7 +17,9 @@ import (
 	"sync"
 	"time"
 
-	"sukramj.dev/godevccu/internal/xmlrpc"
+	hmrpc "sukramj.dev/go-hmrpc"
+	"sukramj.dev/go-hmrpc/value"
+	"sukramj.dev/go-hmrpc/xmlrpc"
 )
 
 // Subscriber role.
@@ -27,7 +29,7 @@ import (
 // what the daemons push onto the event stream. Clients never call init
 // themselves (the proxy refuses it). The fake does the same against the
 // godevccu interface listeners, serving its callback endpoint with
-// godevccu's own xmlrpc server mux, which already speaks system.multicall.
+// go-hmrpc's XML-RPC server and mux, which already speak system.multicall.
 
 // callerID is the interface id the subscriber registers under.
 func callerID(iface string) string { return "occulited_" + iface }
@@ -37,10 +39,9 @@ func callerID(iface string) string { return "occulited_" + iface }
 func (f *Fake) callbackHandler() http.Handler {
 	mux := http.NewServeMux()
 	for _, name := range f.opts.Interfaces {
-		h := xmlrpc.NewHandler()
-		h.Logger = f.logger
-		f.registerCallbacks(h.Mux, name)
-		mux.Handle("/cb/"+name, withBatch(h))
+		rpcMux := hmrpc.NewMux()
+		f.registerCallbacks(rpcMux, name)
+		mux.Handle("/cb/"+name, withBatch(xmlrpc.NewServer(rpcMux, xmlrpc.WithLogger(f.logger))))
 	}
 	return mux
 }
@@ -65,53 +66,52 @@ func withBatch(next http.Handler) http.Handler {
 
 // registerCallbacks wires the callback methods an interface process
 // invokes on its subscriber.
-func (f *Fake) registerCallbacks(mux *xmlrpc.Mux, iface string) {
-	mux.RegisterSystemMethods()
-	mux.Handle("listDevices", func(context.Context, []xmlrpc.Value) (xmlrpc.Value, error) {
+func (f *Fake) registerCallbacks(mux *hmrpc.Mux, iface string) {
+	mux.Handle("listDevices", func(context.Context, []value.Value) (value.Value, error) {
 		// The subscriber keeps no device list, so the daemon pushes its
 		// whole catalogue as newDevices after every init.
-		return xmlrpc.ArrayValue{}, nil
+		return value.Array{}, nil
 	})
-	mux.Handle("event", func(ctx context.Context, params []xmlrpc.Value) (xmlrpc.Value, error) {
+	mux.Handle("event", func(ctx context.Context, params []value.Value) (value.Value, error) {
 		if len(params) < 4 {
 			return nil, fmt.Errorf("event: expected 4 params, got %d", len(params))
 		}
-		address, ok := xmlrpc.AsString(params[1])
-		if !ok {
+		address, err := value.AsString(params[1])
+		if err != nil {
 			return nil, fmt.Errorf("event: address is not a string")
 		}
-		key, ok := xmlrpc.AsString(params[2])
-		if !ok {
+		key, err := value.AsString(params[2])
+		if err != nil {
 			return nil, fmt.Errorf("event: key is not a string")
 		}
 		f.publishEvent(ctx, iface, address, key, params[3])
-		return xmlrpc.StringValue(""), nil
+		return value.String(""), nil
 	})
-	mux.Handle("newDevices", func(_ context.Context, params []xmlrpc.Value) (xmlrpc.Value, error) {
+	mux.Handle("newDevices", func(_ context.Context, params []value.Value) (value.Value, error) {
 		f.publishDevices(typeNewDevices, iface, addressesFrom(params, 1))
-		return xmlrpc.StringValue(""), nil
+		return value.String(""), nil
 	})
-	mux.Handle("deleteDevices", func(_ context.Context, params []xmlrpc.Value) (xmlrpc.Value, error) {
+	mux.Handle("deleteDevices", func(_ context.Context, params []value.Value) (value.Value, error) {
 		f.publishDevices(typeDeleteDevices, iface, addressesFrom(params, 1))
-		return xmlrpc.StringValue(""), nil
+		return value.String(""), nil
 	})
-	mux.Handle("readdedDevice", func(_ context.Context, params []xmlrpc.Value) (xmlrpc.Value, error) {
+	mux.Handle("readdedDevice", func(_ context.Context, params []value.Value) (value.Value, error) {
 		f.publishDevices(typeReaddedDevice, iface, addressesFrom(params, 1))
-		return xmlrpc.StringValue(""), nil
+		return value.String(""), nil
 	})
-	mux.Handle("updateDevice", func(_ context.Context, params []xmlrpc.Value) (xmlrpc.Value, error) {
+	mux.Handle("updateDevice", func(_ context.Context, params []value.Value) (value.Value, error) {
 		// The hint is passed on as the interface sent it, 0 when the
 		// call had none.
 		hint := 0
 		if len(params) > 2 {
-			if n, ok := xmlrpc.AsInt(params[2]); ok {
+			if n, err := value.AsInt(params[2]); err == nil {
 				hint = n
 			}
 		}
 		f.publishDeviceChange(typeUpdateDevice, devicesData{Interface: iface, Addresses: stringsAt(params, 1, 1), Hint: &hint})
-		return xmlrpc.StringValue(""), nil
+		return value.String(""), nil
 	})
-	mux.Handle("replaceDevice", func(_ context.Context, params []xmlrpc.Value) (xmlrpc.Value, error) {
+	mux.Handle("replaceDevice", func(_ context.Context, params []value.Value) (value.Value, error) {
 		// Positional arguments are kept in order: [old, new], and named
 		// beside it.
 		d := devicesData{Interface: iface, Addresses: stringsAt(params, 1, 2)}
@@ -119,29 +119,29 @@ func (f *Fake) registerCallbacks(mux *xmlrpc.Mux, iface string) {
 			d.Old, d.New = d.Addresses[0], d.Addresses[1]
 		}
 		f.publishDeviceChange(typeReplaceDevice, d)
-		return xmlrpc.StringValue(""), nil
+		return value.String(""), nil
 	})
 }
 
 // addressesFrom reads the address list at params[i]: either plain
 // strings or device description structs carrying ADDRESS.
-func addressesFrom(params []xmlrpc.Value, i int) []string {
+func addressesFrom(params []value.Value, i int) []string {
 	if len(params) <= i {
 		return []string{}
 	}
-	arr, ok := xmlrpc.AsArray(params[i])
-	if !ok {
+	arr, err := value.AsArray(params[i])
+	if err != nil {
 		return []string{}
 	}
 	out := make([]string, 0, len(arr))
 	for _, item := range arr {
-		if s, ok := xmlrpc.AsString(item); ok {
+		if s, err := value.AsString(item); err == nil {
 			out = append(out, s)
 			continue
 		}
-		if st, ok := xmlrpc.AsStruct(item); ok {
+		if st, err := value.AsStruct(item); err == nil {
 			if a, ok := st.Get("ADDRESS"); ok {
-				if s, ok := xmlrpc.AsString(a); ok {
+				if s, err := value.AsString(a); err == nil {
 					out = append(out, s)
 				}
 			}
@@ -151,10 +151,10 @@ func addressesFrom(params []xmlrpc.Value, i int) []string {
 }
 
 // stringsAt reads n consecutive string params starting at params[i].
-func stringsAt(params []xmlrpc.Value, i, n int) []string {
+func stringsAt(params []value.Value, i, n int) []string {
 	out := make([]string, 0, n)
 	for j := i; j < i+n && j < len(params); j++ {
-		if s, ok := xmlrpc.AsString(params[j]); ok {
+		if s, err := value.AsString(params[j]); err == nil {
 			out = append(out, s)
 		}
 	}
@@ -174,7 +174,7 @@ type eventData struct {
 
 // publishEvent turns one daemon event into a stream message and, for a
 // datapoint of the kept set, into a /state entry.
-func (f *Fake) publishEvent(ctx context.Context, iface, address, key string, v xmlrpc.Value) {
+func (f *Fake) publishEvent(ctx context.Context, iface, address, key string, v value.Value) {
 	value := jsonValue(v, false)
 	now := time.Now().UTC()
 	kept := f.values.keeps(key)
@@ -269,6 +269,9 @@ func (f *Fake) publishInterface(iface, state string) {
 	})
 }
 
+// subscribeTimeout bounds the init call a subscription makes.
+const subscribeTimeout = 10 * time.Second
+
 // subscribe calls init on one interface process with the fake's
 // callback URL. The daemon then asks listDevices and pushes newDevices
 // for its whole catalogue asynchronously.
@@ -277,11 +280,12 @@ func (f *Fake) subscribe(ctx context.Context, iface string) error {
 	if !ok {
 		return fmt.Errorf("litefake: unknown interface %s", iface)
 	}
-	client := xmlrpc.NewClient(st.daemonURL)
+	client, err := xmlrpc.NewClient(st.daemonURL, xmlrpc.WithHTTPClient(&http.Client{Timeout: subscribeTimeout}))
+	if err != nil {
+		return fmt.Errorf("litefake: init %s: %w", iface, err)
+	}
 	callback := f.cb.URL + "/cb/" + iface
-	if _, err := client.Call(ctx, "init", []xmlrpc.Value{
-		xmlrpc.StringValue(callback), xmlrpc.StringValue(callerID(iface)),
-	}); err != nil {
+	if _, err := client.Call(ctx, "init", value.String(callback), value.String(callerID(iface))); err != nil {
 		return fmt.Errorf("litefake: init %s: %w", iface, err)
 	}
 	f.mu.Lock()
@@ -309,34 +313,34 @@ func mustJSON[T any](v T) []byte { // T: any fake payload struct; json.Marshal's
 // raw base64 text; the snapshot uses the JSON path's typing, RFC 3339
 // and {"base64": …}. A double is written as Go writes a float64, so 1.0
 // becomes 1.
-func jsonValue(v xmlrpc.Value, devicesTyping bool) json.RawMessage {
+func jsonValue(v value.Value, devicesTyping bool) json.RawMessage {
 	var buf bytes.Buffer
 	appendJSON(&buf, v, devicesTyping)
 	return buf.Bytes()
 }
 
-func appendJSON(buf *bytes.Buffer, v xmlrpc.Value, devicesTyping bool) {
+func appendJSON(buf *bytes.Buffer, v value.Value, devicesTyping bool) {
 	switch t := v.(type) {
-	case xmlrpc.IntValue:
+	case value.Int:
 		buf.WriteString(strconv.FormatInt(int64(t), 10))
-	case xmlrpc.BoolValue:
+	case value.Bool:
 		buf.WriteString(strconv.FormatBool(bool(t)))
-	case xmlrpc.DoubleValue:
+	case value.Double:
 		d := float64(t)
 		if math.IsNaN(d) || math.IsInf(d, 0) {
 			buf.WriteString("null")
 			return
 		}
 		buf.Write(mustJSON(d))
-	case xmlrpc.StringValue:
+	case value.String:
 		buf.Write(mustJSON(string(t)))
-	case xmlrpc.DateTimeValue:
+	case value.DateTime:
 		if devicesTyping {
 			buf.Write(mustJSON(t.Time().Format(time.RFC3339)))
 			return
 		}
 		buf.Write(mustJSON(t.Time().Format("20060102T15:04:05")))
-	case xmlrpc.Base64Value:
+	case value.Base64:
 		enc := base64.StdEncoding.EncodeToString(t)
 		if devicesTyping {
 			buf.WriteString(`{"base64":`)
@@ -345,7 +349,7 @@ func appendJSON(buf *bytes.Buffer, v xmlrpc.Value, devicesTyping bool) {
 			return
 		}
 		buf.Write(mustJSON(enc))
-	case xmlrpc.StructValue:
+	case value.Struct:
 		buf.WriteByte('{')
 		for i, m := range t.Members {
 			if i > 0 {
@@ -356,7 +360,7 @@ func appendJSON(buf *bytes.Buffer, v xmlrpc.Value, devicesTyping bool) {
 			appendJSON(buf, m.Value, devicesTyping)
 		}
 		buf.WriteByte('}')
-	case xmlrpc.ArrayValue:
+	case value.Array:
 		buf.WriteByte('[')
 		for i, item := range t {
 			if i > 0 {

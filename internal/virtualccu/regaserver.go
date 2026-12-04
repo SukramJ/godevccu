@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"sukramj.dev/godevccu/internal/binrpc"
 	"sukramj.dev/godevccu/internal/hmconst"
 	"sukramj.dev/godevccu/internal/regavm"
 )
@@ -126,7 +125,7 @@ func serveRegaScript(w http.ResponseWriter, r *http.Request, interpreter *regavm
 		return
 	}
 	// A CCU speaks ISO-8859-1 on this endpoint.
-	script := binrpc.DecodeLatin1(body)
+	script := decodeLatin1(body)
 
 	result, runErr := interpreter.Run(script)
 	if runErr != nil {
@@ -141,7 +140,7 @@ func serveRegaScript(w http.ResponseWriter, r *http.Request, interpreter *regavm
 	out.WriteString("<xml><exec>/tclrega.exe</exec><sessionId></sessionId><httpUserAgent>")
 	out.WriteString(r.UserAgent())
 	out.WriteString("</httpUserAgent></xml>")
-	_, _ = w.Write(binrpc.EncodeLatin1(out.String()))
+	_, _ = w.Write(encodeLatin1(out.String()))
 }
 
 // RegaScriptAddr returns the bound script endpoint, or nil.
@@ -164,4 +163,29 @@ func (v *VirtualCCU) stopRegaScript() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return server.srv.Shutdown(ctx)
+}
+
+// decodeLatin1 reads ISO-8859-1 bytes: every byte is the code point of
+// the same value.
+func decodeLatin1(raw []byte) string {
+	runes := make([]rune, len(raw))
+	for i, b := range raw {
+		runes[i] = rune(b)
+	}
+	return string(runes)
+}
+
+// encodeLatin1 writes s as ISO-8859-1, with '?' for a rune the charset
+// cannot carry: refusing to answer over one unrepresentable character in
+// a device name would be worse than the substitution.
+func encodeLatin1(s string) []byte {
+	out := make([]byte, 0, len(s))
+	for _, r := range s {
+		if r > 0xFF {
+			out = append(out, '?')
+			continue
+		}
+		out = append(out, byte(r))
+	}
+	return out
 }

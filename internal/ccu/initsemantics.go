@@ -7,8 +7,8 @@ import (
 	"context"
 	"fmt"
 
+	"sukramj.dev/go-hmrpc/value"
 	"sukramj.dev/godevccu/internal/hmconst"
-	"sukramj.dev/godevccu/internal/xmlrpc"
 )
 
 // init() as the interface processes handle it.
@@ -84,13 +84,13 @@ func (r *RPCFunctions) reconcileDevices(reg registration, known []map[string]any
 
 	ctx := context.Background()
 	if len(deleteList) > 0 {
-		params := []xmlrpc.Value{xmlrpc.StringValue(reg.interfaceID), xmlrpc.FromAny(any(deleteList))}
+		params := []value.Value{value.String(reg.interfaceID), toValue(any(deleteList))}
 		if _, err := reg.client.Call(ctx, "deleteDevices", params); err != nil {
 			r.logger.Debug("ccu: deleteDevices push failed", "interface", reg.interfaceID, "err", err)
 		}
 	}
 	if len(newList) > 0 {
-		params := []xmlrpc.Value{xmlrpc.StringValue(reg.interfaceID), xmlrpc.FromAny(any(toAnySlice(newList)))}
+		params := []value.Value{value.String(reg.interfaceID), toValue(any(toAnySlice(newList)))}
 		if _, err := reg.client.Call(ctx, "newDevices", params); err != nil {
 			r.logger.Debug("ccu: newDevices push failed", "interface", reg.interfaceID, "err", err)
 		}
@@ -136,7 +136,7 @@ func (r *RPCFunctions) ReannounceClients() {
 		go func(e remoteEntry) {
 			if bidcos {
 				if _, err := e.client.Call(context.Background(), "system.listMethods",
-					[]xmlrpc.Value{xmlrpc.StringValue(e.interfaceID)}); err != nil {
+					[]value.Value{value.String(e.interfaceID)}); err != nil {
 					r.logger.Debug("ccu: system.listMethods on restart failed", "interface", e.interfaceID, "err", err)
 				}
 			}

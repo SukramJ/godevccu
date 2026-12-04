@@ -4,6 +4,7 @@
 package ccu
 
 import (
+	"maps"
 	"strings"
 	"time"
 
@@ -155,6 +156,12 @@ func (r *RPCFunctions) advanceFirmware(address, interfaceID string, index int, s
 		return
 	}
 	state := firmwareSequence[index]
+	if state == FirmwareStateUpToDate {
+		// The update is installed: the description now reports the
+		// version that was available, as a client re-reading it after an
+		// update sees.
+		r.installAvailableFirmware(address)
+	}
 	r.setMaintenanceValue(maintenanceChannel(address), hmconst.AttrFirmwareUpdateState, state)
 
 	r.mu.Lock()
@@ -179,3 +186,63 @@ func (r *RPCFunctions) stopLifecycleTimers() {
 		t.Stop()
 	}
 }
+
+// installAvailableFirmware moves a device's FIRMWARE to its
+// AVAILABLE_FIRMWARE when that is set and differs.
+func (r *RPCFunctions) installAvailableFirmware(address string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	d, ok := r.deviceByAddress[strings.ToUpper(address)]
+	if !ok {
+		return
+	}
+	available, _ := d[attrAvailableFirmware].(string)
+	if installed, _ := d[attrFirmware].(string); available == "" || available == installed {
+		return
+	}
+	r.replaceDescriptionLocked(address, map[string]any{attrFirmware: available})
+}
+
+// SetDeviceFirmware sets a device's installed (FIRMWARE) and available
+// (AVAILABLE_FIRMWARE) version in its description; an empty argument
+// leaves that field as it is. A test stages "a newer firmware is
+// available" with it, which the embedded descriptions never are.
+func (r *RPCFunctions) SetDeviceFirmware(address, installed, available string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.deviceByAddress[strings.ToUpper(address)]; !ok {
+		return unknownDevice(address)
+	}
+	fields := map[string]any{}
+	if installed != "" {
+		fields[attrFirmware] = installed
+	}
+	if available != "" {
+		fields[attrAvailableFirmware] = available
+	}
+	r.replaceDescriptionLocked(address, fields)
+	return nil
+}
+
+// replaceDescriptionLocked swaps a device's description for a copy with
+// fields set, in the address index and in the device list. A description
+// already handed out (to an answer being encoded) is never written to.
+// The caller holds r.mu.
+func (r *RPCFunctions) replaceDescriptionLocked(address string, fields map[string]any) {
+	key := strings.ToUpper(address)
+	old := r.deviceByAddress[key]
+	next := maps.Clone(old)
+	maps.Copy(next, fields)
+	r.deviceByAddress[key] = next
+	for i, d := range r.devices {
+		if a, _ := d[hmconst.AttrAddress].(string); strings.EqualFold(a, address) {
+			r.devices[i] = next
+		}
+	}
+}
+
+// Description keys of the firmware versions.
+const (
+	attrFirmware          = "FIRMWARE"
+	attrAvailableFirmware = "AVAILABLE_FIRMWARE"
+)

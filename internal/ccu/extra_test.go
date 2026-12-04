@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	hmrpc "sukramj.dev/go-hmrpc"
+	"sukramj.dev/go-hmrpc/value"
+	"sukramj.dev/go-hmrpc/xmlrpc"
 	"sukramj.dev/godevccu/internal/ccu"
 	"sukramj.dev/godevccu/internal/hmconst"
-	"sukramj.dev/godevccu/internal/xmlrpc"
 )
 
 // ─────────────────────────────────────────────────────────────────
@@ -371,11 +373,11 @@ func TestFaultFromErr(t *testing.T) {
 	// Trigger the faultFromErr path via an XML-RPC call that returns an error.
 	srv := startServer(t)
 	url := "http://" + srv.LocalAddr().String() + "/"
-	client := xmlrpc.NewClient(url)
+	client := newXMLRPCClient(t, url)
 	// getDeviceDescription with unknown address must produce an XML-RPC fault.
-	_, err := client.Call(context.Background(), "getDeviceDescription", []xmlrpc.Value{
-		xmlrpc.StringValue("NONEXISTENT"),
-	})
+	_, err := client.Call(context.Background(), "getDeviceDescription",
+		value.String("NONEXISTENT"),
+	)
 	if err == nil {
 		t.Fatal("expected fault error from server")
 	}
@@ -398,23 +400,21 @@ func TestSaveParamsets(t *testing.T) {
 // its URL.
 func startCallbackServer(t *testing.T) string {
 	t.Helper()
-	mux := xmlrpc.NewMux()
-	mux.RegisterSystemMethods()
-	mux.Handle("listDevices", func(_ context.Context, _ []xmlrpc.Value) (xmlrpc.Value, error) {
-		return xmlrpc.ArrayValue{}, nil
+	mux := hmrpc.NewMux()
+	mux.Handle("listDevices", func(_ context.Context, _ []value.Value) (value.Value, error) {
+		return value.Array{}, nil
 	})
-	mux.Handle("newDevices", func(_ context.Context, _ []xmlrpc.Value) (xmlrpc.Value, error) {
-		return xmlrpc.NilValue{}, nil
+	mux.Handle("newDevices", func(_ context.Context, _ []value.Value) (value.Value, error) {
+		return value.Nil{}, nil
 	})
-	mux.Handle("deleteDevices", func(_ context.Context, _ []xmlrpc.Value) (xmlrpc.Value, error) {
-		return xmlrpc.NilValue{}, nil
+	mux.Handle("deleteDevices", func(_ context.Context, _ []value.Value) (value.Value, error) {
+		return value.Nil{}, nil
 	})
-	mux.Handle("event", func(_ context.Context, _ []xmlrpc.Value) (xmlrpc.Value, error) {
-		return xmlrpc.NilValue{}, nil
+	mux.Handle("event", func(_ context.Context, _ []value.Value) (value.Value, error) {
+		return value.Nil{}, nil
 	})
 
-	handler := xmlrpc.NewHandler()
-	handler.Mux = mux
+	handler := xmlrpc.NewServer(mux)
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -465,24 +465,22 @@ func TestFireEventWithRemote(t *testing.T) {
 // to send a deleteDevices call (covering that branch).
 func startCallbackServerWithDevices(t *testing.T) string {
 	t.Helper()
-	mux := xmlrpc.NewMux()
-	mux.RegisterSystemMethods()
-	mux.Handle("listDevices", func(_ context.Context, _ []xmlrpc.Value) (xmlrpc.Value, error) {
+	mux := hmrpc.NewMux()
+	mux.Handle("listDevices", func(_ context.Context, _ []value.Value) (value.Value, error) {
 		// Return a fake device the server doesn't know about.
 		fakeDevice := map[string]any{"ADDRESS": "FAKE_DEVICE:0"}
-		return xmlrpc.FromAny(any([]any{fakeDevice})), nil
+		return value.Of([]any{fakeDevice})
 	})
-	mux.Handle("newDevices", func(_ context.Context, _ []xmlrpc.Value) (xmlrpc.Value, error) {
-		return xmlrpc.NilValue{}, nil
+	mux.Handle("newDevices", func(_ context.Context, _ []value.Value) (value.Value, error) {
+		return value.Nil{}, nil
 	})
-	mux.Handle("deleteDevices", func(_ context.Context, _ []xmlrpc.Value) (xmlrpc.Value, error) {
-		return xmlrpc.NilValue{}, nil
+	mux.Handle("deleteDevices", func(_ context.Context, _ []value.Value) (value.Value, error) {
+		return value.Nil{}, nil
 	})
-	mux.Handle("event", func(_ context.Context, _ []xmlrpc.Value) (xmlrpc.Value, error) {
-		return xmlrpc.NilValue{}, nil
+	mux.Handle("event", func(_ context.Context, _ []value.Value) (value.Value, error) {
+		return value.Nil{}, nil
 	})
-	handler := xmlrpc.NewHandler()
-	handler.Mux = mux
+	handler := xmlrpc.NewServer(mux)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -520,10 +518,10 @@ func TestAddDevicesWithRemote(t *testing.T) {
 // Server HTTP paths – exercise registerMethods via the wire
 // ─────────────────────────────────────────────────────────────────
 
-func xmlcall(t *testing.T, srv *ccu.Server, method string, params []xmlrpc.Value) xmlrpc.Value {
+func xmlcall(t *testing.T, srv *ccu.Server, method string, params []value.Value) value.Value {
 	t.Helper()
-	client := xmlrpc.NewClient("http://" + srv.LocalAddr().String() + "/")
-	v, err := client.Call(context.Background(), method, params)
+	client := newXMLRPCClient(t, "http://"+srv.LocalAddr().String()+"/")
+	v, err := client.Call(context.Background(), method, params...)
 	if err != nil {
 		t.Fatalf("%s: %v", method, err)
 	}
@@ -532,8 +530,8 @@ func xmlcall(t *testing.T, srv *ccu.Server, method string, params []xmlrpc.Value
 
 func TestServerPing(t *testing.T) {
 	srv := startServer(t)
-	v := xmlcall(t, srv, "ping", []xmlrpc.Value{xmlrpc.StringValue("test")})
-	if b, ok := xmlrpc.AsBool(v); !ok || !b {
+	v := xmlcall(t, srv, "ping", []value.Value{value.String("test")})
+	if b, err := value.AsBool(v); err != nil || !b {
 		t.Fatalf("ping returned %v", v)
 	}
 }
@@ -541,8 +539,8 @@ func TestServerPing(t *testing.T) {
 func TestServerGetVersion(t *testing.T) {
 	srv := startServer(t)
 	v := xmlcall(t, srv, "getVersion", nil)
-	s, ok := xmlrpc.AsString(v)
-	if !ok || s == "" {
+	s, err := value.AsString(v)
+	if err != nil || s == "" {
 		t.Fatalf("getVersion returned %v", v)
 	}
 }
@@ -550,7 +548,7 @@ func TestServerGetVersion(t *testing.T) {
 func TestServerGetServiceMessages(t *testing.T) {
 	srv := startServer(t)
 	v := xmlcall(t, srv, "getServiceMessages", nil)
-	arr, ok := v.(xmlrpc.ArrayValue)
+	arr, ok := v.(value.Array)
 	if !ok || len(arr) == 0 {
 		t.Fatalf("getServiceMessages returned %v", v)
 	}
@@ -566,32 +564,32 @@ func TestServerGetAllSystemVariables(t *testing.T) {
 
 func TestServerGetSystemVariable(t *testing.T) {
 	srv := startServer(t)
-	v := xmlcall(t, srv, "getSystemVariable", []xmlrpc.Value{xmlrpc.StringValue("any")})
-	if _, ok := xmlrpc.AsString(v); !ok {
+	v := xmlcall(t, srv, "getSystemVariable", []value.Value{value.String("any")})
+	if _, err := value.AsString(v); err != nil {
 		t.Fatalf("getSystemVariable returned %T", v)
 	}
 }
 
 func TestServerSetSystemVariable(t *testing.T) {
 	srv := startServer(t)
-	xmlcall(t, srv, "setSystemVariable", []xmlrpc.Value{
-		xmlrpc.StringValue("foo"),
-		xmlrpc.StringValue("bar"),
+	xmlcall(t, srv, "setSystemVariable", []value.Value{
+		value.String("foo"),
+		value.String("bar"),
 	})
 }
 
 func TestServerDeleteSystemVariable(t *testing.T) {
 	srv := startServer(t)
-	xmlcall(t, srv, "deleteSystemVariable", []xmlrpc.Value{
-		xmlrpc.StringValue("foo"),
+	xmlcall(t, srv, "deleteSystemVariable", []value.Value{
+		value.String("foo"),
 	})
 }
 
 func TestServerGetParamsetDescription(t *testing.T) {
 	srv := startServer(t)
-	v := xmlcall(t, srv, "getParamsetDescription", []xmlrpc.Value{
-		xmlrpc.StringValue("VCU2822385:1"),
-		xmlrpc.StringValue(hmconst.ParamsetAttrValues),
+	v := xmlcall(t, srv, "getParamsetDescription", []value.Value{
+		value.String("VCU2822385:1"),
+		value.String(hmconst.ParamsetAttrValues),
 	})
 	if v == nil {
 		t.Fatal("getParamsetDescription returned nil")
@@ -600,90 +598,90 @@ func TestServerGetParamsetDescription(t *testing.T) {
 
 func TestServerGetValue(t *testing.T) {
 	srv := startServer(t)
-	xmlcall(t, srv, "getValue", []xmlrpc.Value{
-		xmlrpc.StringValue("VCU2822385:1"),
-		xmlrpc.StringValue("SMOKE_DETECTOR_COMMAND"),
+	xmlcall(t, srv, "getValue", []value.Value{
+		value.String("VCU2822385:1"),
+		value.String("SMOKE_DETECTOR_COMMAND"),
 	})
 }
 
 func TestServerSetValueAndGetValue(t *testing.T) {
 	srv := startServer(t)
-	xmlcall(t, srv, "setValue", []xmlrpc.Value{
-		xmlrpc.StringValue("VCU2822385:1"),
-		xmlrpc.StringValue("SMOKE_DETECTOR_COMMAND"),
-		xmlrpc.IntValue(1),
-		xmlrpc.BoolValue(true),
+	xmlcall(t, srv, "setValue", []value.Value{
+		value.String("VCU2822385:1"),
+		value.String("SMOKE_DETECTOR_COMMAND"),
+		value.Int(1),
+		value.Bool(true),
 	})
-	v := xmlcall(t, srv, "getValue", []xmlrpc.Value{
-		xmlrpc.StringValue("VCU2822385:1"),
-		xmlrpc.StringValue("SMOKE_DETECTOR_COMMAND"),
+	v := xmlcall(t, srv, "getValue", []value.Value{
+		value.String("VCU2822385:1"),
+		value.String("SMOKE_DETECTOR_COMMAND"),
 	})
-	if i, ok := xmlrpc.AsInt(v); !ok || i != 1 {
+	if i, err := value.AsInt(v); err != nil || i != 1 {
 		t.Fatalf("getValue after setValue = %v", v)
 	}
 }
 
 func TestServerPutParamset(t *testing.T) {
 	srv := startServer(t)
-	xmlcall(t, srv, "putParamset", []xmlrpc.Value{
-		xmlrpc.StringValue("VCU2822385:1"),
-		xmlrpc.StringValue(hmconst.ParamsetAttrValues),
-		xmlrpc.FromAny(any(map[string]any{"SMOKE_DETECTOR_COMMAND": int32(1)})),
-		xmlrpc.BoolValue(true),
+	xmlcall(t, srv, "putParamset", []value.Value{
+		value.String("VCU2822385:1"),
+		value.String(hmconst.ParamsetAttrValues),
+		value.Struct{Members: []value.Member{{Name: "SMOKE_DETECTOR_COMMAND", Value: value.Int(1)}}},
+		value.Bool(true),
 	})
 }
 
 func TestServerInit(t *testing.T) {
 	srv := startServer(t)
-	v := xmlcall(t, srv, "init", []xmlrpc.Value{
-		xmlrpc.StringValue("http://localhost:9999/"),
-		xmlrpc.StringValue("testIface"),
+	v := xmlcall(t, srv, "init", []value.Value{
+		value.String("http://localhost:9999/"),
+		value.String("testIface"),
 	})
 	_ = v
 }
 
 func TestServerGetMetadata(t *testing.T) {
 	srv := startServer(t)
-	v := xmlcall(t, srv, "getMetadata", []xmlrpc.Value{
-		xmlrpc.StringValue("VCU2822385"),
-		xmlrpc.StringValue("ADDRESS"),
+	v := xmlcall(t, srv, "getMetadata", []value.Value{
+		value.String("VCU2822385"),
+		value.String("ADDRESS"),
 	})
 	_ = v
 }
 
 func TestServerSetMetadata(t *testing.T) {
 	srv := startServer(t)
-	v := xmlcall(t, srv, "setMetadata", []xmlrpc.Value{
-		xmlrpc.StringValue("VCU2822385"),
-		xmlrpc.StringValue("NAME"),
-		xmlrpc.StringValue("MyDevice"),
+	v := xmlcall(t, srv, "setMetadata", []value.Value{
+		value.String("VCU2822385"),
+		value.String("NAME"),
+		value.String("MyDevice"),
 	})
 	_ = v
 }
 
 func TestServerAddRemoveLink(t *testing.T) {
 	srv := startServer(t)
-	xmlcall(t, srv, "addLink", []xmlrpc.Value{
-		xmlrpc.StringValue("VCU2822385:1"),
-		xmlrpc.StringValue("VCU2822385:2"),
-		xmlrpc.StringValue("link"),
-		xmlrpc.StringValue("desc"),
+	xmlcall(t, srv, "addLink", []value.Value{
+		value.String("VCU2822385:1"),
+		value.String("VCU2822385:2"),
+		value.String("link"),
+		value.String("desc"),
 	})
-	v := xmlcall(t, srv, "getLinkPeers", []xmlrpc.Value{
-		xmlrpc.StringValue("VCU2822385:1"),
+	v := xmlcall(t, srv, "getLinkPeers", []value.Value{
+		value.String("VCU2822385:1"),
 	})
 	_ = v
-	xmlcall(t, srv, "removeLink", []xmlrpc.Value{
-		xmlrpc.StringValue("VCU2822385:1"),
-		xmlrpc.StringValue("VCU2822385:2"),
+	xmlcall(t, srv, "removeLink", []value.Value{
+		value.String("VCU2822385:1"),
+		value.String("VCU2822385:2"),
 	})
 }
 
 func TestServerGetLinks(t *testing.T) {
 	srv := startServer(t)
-	v := xmlcall(t, srv, "getLinks", []xmlrpc.Value{
-		xmlrpc.StringValue("VCU2822385:1"),
-		xmlrpc.IntValue(0),
+	v := xmlcall(t, srv, "getLinks", []value.Value{
+		value.String("VCU2822385:1"),
+		value.Int(0),
 	})
 	_ = v
 }
@@ -691,51 +689,51 @@ func TestServerGetLinks(t *testing.T) {
 func TestServerGetInstallMode(t *testing.T) {
 	srv := startServer(t)
 	v := xmlcall(t, srv, "getInstallMode", nil)
-	if i, ok := xmlrpc.AsInt(v); !ok || i != 0 {
+	if i, err := value.AsInt(v); err != nil || i != 0 {
 		t.Fatalf("getInstallMode = %v", v)
 	}
 }
 
 func TestServerSetInstallMode(t *testing.T) {
 	srv := startServer(t)
-	xmlcall(t, srv, "setInstallMode", []xmlrpc.Value{
-		xmlrpc.BoolValue(true),
-		xmlrpc.IntValue(60),
-		xmlrpc.IntValue(1),
-		xmlrpc.StringValue(""),
+	xmlcall(t, srv, "setInstallMode", []value.Value{
+		value.Bool(true),
+		value.Int(60),
+		value.Int(1),
+		value.String(""),
 	})
 }
 
 func TestServerReportValueUsage(t *testing.T) {
 	srv := startServer(t)
-	xmlcall(t, srv, "reportValueUsage", []xmlrpc.Value{
-		xmlrpc.StringValue("VCU2822385:1"),
-		xmlrpc.StringValue("STATE"),
-		xmlrpc.IntValue(1),
+	xmlcall(t, srv, "reportValueUsage", []value.Value{
+		value.String("VCU2822385:1"),
+		value.String("STATE"),
+		value.Int(1),
 	})
 }
 
 func TestServerInstallFirmware(t *testing.T) {
 	srv := startServer(t)
-	xmlcall(t, srv, "installFirmware", []xmlrpc.Value{
-		xmlrpc.StringValue("VCU2822385"),
+	xmlcall(t, srv, "installFirmware", []value.Value{
+		value.String("VCU2822385"),
 	})
 }
 
 func TestServerUpdateFirmware(t *testing.T) {
 	srv := startServer(t)
-	xmlcall(t, srv, "updateFirmware", []xmlrpc.Value{
-		xmlrpc.StringValue("VCU2822385"),
+	xmlcall(t, srv, "updateFirmware", []value.Value{
+		value.String("VCU2822385"),
 	})
 }
 
 func TestServerClientServerInitialized(t *testing.T) {
 	srv := startServer(t)
-	v := xmlcall(t, srv, "clientServerInitialized", []xmlrpc.Value{
-		xmlrpc.StringValue("someID"),
+	v := xmlcall(t, srv, "clientServerInitialized", []value.Value{
+		value.String("someID"),
 	})
-	b, ok := xmlrpc.AsBool(v)
-	if !ok {
+	b, err := value.AsBool(v)
+	if err != nil {
 		t.Fatalf("clientServerInitialized returned %T", v)
 	}
 	_ = b
@@ -744,17 +742,17 @@ func TestServerClientServerInitialized(t *testing.T) {
 func TestServerDeleteDevice(t *testing.T) {
 	srv := startServer(t)
 	// deleteDevice is idempotent and never errors at the caller.
-	xmlcall(t, srv, "deleteDevice", []xmlrpc.Value{
-		xmlrpc.StringValue("VCU2822385"),
-		xmlrpc.IntValue(0),
+	xmlcall(t, srv, "deleteDevice", []value.Value{
+		value.String("VCU2822385"),
+		value.Int(0),
 	})
 }
 
 func TestServerGetParamset(t *testing.T) {
 	srv := startServer(t)
-	v := xmlcall(t, srv, "getParamset", []xmlrpc.Value{
-		xmlrpc.StringValue("VCU2822385:1"),
-		xmlrpc.StringValue(hmconst.ParamsetAttrValues),
+	v := xmlcall(t, srv, "getParamset", []value.Value{
+		value.String("VCU2822385:1"),
+		value.String(hmconst.ParamsetAttrValues),
 	})
 	_ = v
 }

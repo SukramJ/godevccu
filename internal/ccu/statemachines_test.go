@@ -288,6 +288,30 @@ func TestBatchedEventsUseMulticall(t *testing.T) {
 	}
 }
 
+// A receiver that accepted a batch stays registered: only a transport
+// failure ends a registration, so later events keep arriving.
+func TestBatchedDeliveryKeepsAnsweringRemote(t *testing.T) {
+	rpc := newRPC(t)
+	rpc.EnableBatchEvents()
+	remote := newRecordingRemote(t, okResponse)
+
+	const interfaceID = "batch-keeper"
+	rpc.Init(remote.srv.URL, interfaceID)
+	time.Sleep(150 * time.Millisecond)
+
+	rpc.FireEvent(interfaceID, "VCU0000001:1", "STATE", true)
+	if !waitFor(t, func() bool { return remote.containing("<methodName>event</methodName>") }) {
+		t.Fatalf("first event not delivered; bodies: %v", remote.received())
+	}
+	rpc.FireEvent(interfaceID, "VCU0000001:1", "LEVEL", 0.5)
+	if !waitFor(t, func() bool { return remote.containing("<string>LEVEL</string>") }) {
+		t.Fatalf("receiver dropped after a delivered event; bodies: %v", remote.received())
+	}
+	if !rpc.ClientServerInitialized(interfaceID) {
+		t.Fatal("registration removed after a delivered event")
+	}
+}
+
 // Delivery must not block the caller: a receiver that stalls still lets
 // FireEvent return immediately.
 func TestBatchedDeliveryDoesNotBlockCaller(t *testing.T) {

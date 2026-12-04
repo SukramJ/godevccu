@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"sukramj.dev/go-hmrpc/occulited"
 )
 
 // System API subset.
@@ -325,7 +327,7 @@ func writeBusy(w http.ResponseWriter, b UpdateBusy) {
 	if b.File != "" {
 		msg += ": " + b.File
 	}
-	writeJSON(w, http.StatusConflict, busyError{Error: "busy", Message: msg, Detail: b})
+	writeJSON(w, http.StatusConflict, busyError{Error: occulited.CodeBusy, Message: msg, Detail: b})
 }
 
 type busyError struct {
@@ -529,7 +531,7 @@ func (f *Fake) handleRestoreApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rep := backupReport(data); rep == nil || rep.Kind != backupKindLite {
-		writeError(w, http.StatusUnprocessableEntity, "not_openccu_lite", "this file is not a backup of openccu-lite")
+		writeError(w, http.StatusUnprocessableEntity, occulited.CodeNotOpenCCULite, "this file is not a backup of openccu-lite")
 		return
 	}
 	s.mu.Lock()

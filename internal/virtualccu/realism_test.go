@@ -22,9 +22,9 @@ import (
 	"testing"
 	"time"
 
+	"sukramj.dev/go-hmrpc/value"
 	"sukramj.dev/godevccu/internal/hmconst"
 	"sukramj.dev/godevccu/internal/virtualccu"
-	"sukramj.dev/godevccu/internal/xmlrpc"
 )
 
 // startRealistic boots a CCU with the given realism settings on
@@ -506,20 +506,20 @@ func TestBackupStaysRunningByDefault(t *testing.T) {
 // deviceTypesVia lists the device types an XML-RPC endpoint serves.
 func deviceTypesVia(t *testing.T, addr net.Addr) []string {
 	t.Helper()
-	client := xmlrpc.NewClient("http://" + addr.String() + "/")
+	client := newXMLRPCClient(t, "http://"+addr.String()+"/")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	result, err := client.Call(ctx, "listDevices", nil)
+	result, err := client.Call(ctx, "listDevices")
 	if err != nil {
 		t.Fatalf("listDevices via %s: %v", addr, err)
 	}
-	arr, ok := result.(xmlrpc.ArrayValue)
+	arr, ok := result.(value.Array)
 	if !ok {
 		t.Fatalf("listDevices returned %T", result)
 	}
 	types := make([]string, 0, len(arr))
 	for _, entry := range arr {
-		record, ok := xmlrpc.ToAny(entry).(map[string]any)
+		record, ok := value.Go(entry).(map[string]any)
 		if !ok {
 			continue
 		}

@@ -9,6 +9,52 @@ is excluded from the stability promise.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-04
+
+### Changed
+
+- **Breaking:** the XML-RPC and BIN-RPC wire layer is now the module
+  `sukramj.dev/go-hmrpc` (v0.2.6, a new direct dependency, MIT); godevccu's own `internal/xmlrpc` and
+  `internal/binrpc` are gone. `godevccu.Fault` is now an alias of
+  `hmrpc.Fault`, whose `Code` is an `hmrpc.FaultCode` and whose
+  `Error()` reads `fault <code>: <message>`.
+- The wire follows the CCU more closely: XML-RPC answers and callbacks
+  are ISO-8859-1 (declaration and `Content-Type`); a character outside
+  ISO-8859-1 goes out as a numeric character reference (`&#8364;`), so a
+  string a client stored in UTF-8 still comes back intact. Integers are `<int>`, a whole double keeps
+  its `.0`, `system.listMethods` lists `system.methodSignature`, a void
+  result inside `system.multicall` is `true`, and the BIN-RPC listener
+  serves several requests per connection.
+- A callback receiver is dropped only when it cannot be reached or the
+  connection breaks; an HTTP error status or an undecodable answer
+  keeps it registered.
+- JSON-RPC `system.listMethods` takes each method's level and text from
+  go-hmrpc's method catalogue (generated from the CCU's `methods.conf`);
+  only godevccu's four extension methods keep their own. The answers are
+  unchanged: the old table matched the catalogue entry for entry.
+- `pkg/litefake` takes the scope names, the scope implications and the
+  error codes the client branches on from go-hmrpc's `occulited` package.
+
+### Added
+
+- `VirtualCCU.SetDeviceFirmware(address, installed, available)` stages a
+  device's `FIRMWARE` and `AVAILABLE_FIRMWARE`, so a test can make a newer
+  firmware available (#52).
+- `internal/virtualccu` runs go-hmrpc's conformance checks against the
+  simulated HmIP-RF and BidCos-RF processes. The methods godevccu lists
+  beyond what the CCU's processes serve are declared there.
+
+### Fixed
+
+- A simulated firmware update (lifecycle on) now moves the device's
+  `FIRMWARE` to its `AVAILABLE_FIRMWARE` when it reaches `UP_TO_DATE`; the
+  description and `listDevices` kept the old version before (#52).
+- With `Realism.BatchEvents` on the BIN-RPC (CUxD) transport, a batch of
+  events went out as a `system.multicall` whose only sub-call was another
+  `system.multicall`; it is now wrapped once.
+- With `Realism.BatchEvents`, a receiver that accepted a batch of
+  events was dropped right after it; it now stays registered.
+
 ## [0.13.0] - 2026-11-26
 
 ### Changed

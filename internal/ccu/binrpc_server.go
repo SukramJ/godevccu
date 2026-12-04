@@ -4,23 +4,22 @@
 package ccu
 
 import (
-	"context"
+	"errors"
 	"fmt"
 	"net"
 	"sync"
 
-	"sukramj.dev/godevccu/internal/binrpc"
-	"sukramj.dev/godevccu/internal/xmlrpc"
+	"sukramj.dev/go-hmrpc/binrpc"
 )
 
 // binrpcState holds the optional BIN-RPC listener. It is separate from
 // the HTTP server's fields so a simulator run without a CUxD interface
 // carries no extra lifecycle.
 type binrpcState struct {
-	mu     sync.Mutex
-	srv    *binrpc.Server
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	mu       sync.Mutex
+	srv      *binrpc.Server
+	listener net.Listener
+	wg       sync.WaitGroup
 
 	// resumeAddr is the address a suspended listener rebinds; see
 	// restart.go.
@@ -41,21 +40,15 @@ func (s *Server) StartBINRPC(addr string) error {
 	if s.binrpc.srv != nil {
 		return fmt.Errorf("ccu: BIN-RPC listener already started")
 	}
-	srv, err := binrpc.NewServer(addr, binrpc.DispatcherFunc(
-		func(ctx context.Context, method string, params []xmlrpc.Value) (xmlrpc.Value, error) {
-			if err := s.intercept(ctx, method); err != nil {
-				return nil, err
-			}
-			return s.mux.Dispatch(ctx, method, params)
-		}), s.logger)
+	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		return fmt.Errorf("ccu: bin-rpc start: %w", err)
+		return fmt.Errorf("ccu: bin-rpc start: listen %s: %w", addr, err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	srv := binrpc.NewServer(s.rpcHandler(), binrpc.WithLogger(s.logger))
 	s.binrpc.srv = srv
-	s.binrpc.cancel = cancel
+	s.binrpc.listener = ln
 	s.binrpc.wg.Go(func() {
-		if serveErr := srv.Serve(ctx); serveErr != nil {
+		if serveErr := srv.Serve(ln); serveErr != nil && !errors.Is(serveErr, binrpc.ErrServerClosed) {
 			s.logger.Error("ccu: bin-rpc serve stopped", "err", serveErr)
 		}
 	})
@@ -67,10 +60,10 @@ func (s *Server) StartBINRPC(addr string) error {
 func (s *Server) BINRPCLocalAddr() net.Addr {
 	s.binrpc.mu.Lock()
 	defer s.binrpc.mu.Unlock()
-	if s.binrpc.srv == nil {
+	if s.binrpc.listener == nil {
 		return nil
 	}
-	return s.binrpc.srv.Addr()
+	return s.binrpc.listener.Addr()
 }
 
 // StopBINRPC shuts the listener down and waits for in-flight handlers.
@@ -78,15 +71,13 @@ func (s *Server) BINRPCLocalAddr() net.Addr {
 func (s *Server) StopBINRPC() error {
 	s.binrpc.mu.Lock()
 	srv := s.binrpc.srv
-	cancel := s.binrpc.cancel
 	s.binrpc.srv = nil
-	s.binrpc.cancel = nil
+	s.binrpc.listener = nil
 	s.binrpc.mu.Unlock()
 
 	if srv == nil {
 		return nil
 	}
-	cancel()
 	err := srv.Close()
 	s.binrpc.wg.Wait()
 	return err

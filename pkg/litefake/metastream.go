@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"sukramj.dev/go-hmrpc/occulited"
 )
 
 // Defaults of the metadata change stream.
@@ -63,7 +65,7 @@ type metaResync struct {
 // after ?since= or a resync, then live events with a ": ping"
 // heartbeat. It is not counted against the lite-rpc stream limits.
 func (f *Fake) handleMetaStream(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := f.authorize(w, r, "meta:read", false); !ok {
+	if _, _, ok := f.authorize(w, r, occulited.ScopeMetaRead, false); !ok {
 		return
 	}
 	q := r.URL.Query()

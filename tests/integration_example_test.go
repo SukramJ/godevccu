@@ -12,7 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"sukramj.dev/godevccu/internal/xmlrpc"
+	"sukramj.dev/go-hmrpc/value"
+	"sukramj.dev/go-hmrpc/xmlrpc"
 	"sukramj.dev/godevccu/pkg/godevccu"
 )
 
@@ -43,12 +44,15 @@ func TestPublicAPISmoke(t *testing.T) {
 	}
 
 	url := "http://" + v.XMLRPCAddr().String() + "/"
-	c := xmlrpc.NewClient(url)
-	res, err := c.Call(context.Background(), "listDevices", nil)
+	c, err := xmlrpc.NewClient(url)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	res, err := c.Call(context.Background(), "listDevices")
 	if err != nil {
 		t.Fatalf("listDevices: %v", err)
 	}
-	if arr, ok := res.(xmlrpc.ArrayValue); !ok || len(arr) == 0 {
+	if arr, ok := res.(value.Array); !ok || len(arr) == 0 {
 		t.Fatal("listDevices returned no devices")
 	}
 

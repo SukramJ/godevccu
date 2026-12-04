@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
+	hmrpc "sukramj.dev/go-hmrpc"
 	"sukramj.dev/godevccu/internal/ccu"
-	"sukramj.dev/godevccu/internal/xmlrpc"
 )
 
 // The control port.
@@ -51,7 +51,7 @@ func (c controlFaultRule) rule() ccu.FaultRule {
 		CloseConnection: c.CloseConnection,
 	}
 	if c.FaultCode != nil {
-		rule.Fault = &xmlrpc.Fault{Code: *c.FaultCode, Message: c.FaultString}
+		rule.Fault = &hmrpc.Fault{Code: hmrpc.FaultCode(*c.FaultCode), Message: c.FaultString}
 	}
 	return rule
 }
@@ -233,8 +233,8 @@ func (v *VirtualCCU) ControlHandler() http.Handler {
 
 func writeControlFault(w http.ResponseWriter, err error) {
 	code := -1
-	if fault, ok := errors.AsType[*xmlrpc.Fault](err); ok {
-		code = fault.Code
+	if fault, ok := errors.AsType[*hmrpc.Fault](err); ok {
+		code = int(fault.Code)
 	}
 	writeControlJSON(w, http.StatusBadRequest, map[string]any{"faultCode": code, "faultString": err.Error()})
 }

@@ -16,9 +16,10 @@ import (
 	"testing"
 	"time"
 
+	hmrpc "sukramj.dev/go-hmrpc"
+	"sukramj.dev/go-hmrpc/value"
 	"sukramj.dev/godevccu/internal/hmconst"
 	"sukramj.dev/godevccu/internal/virtualccu"
-	"sukramj.dev/godevccu/internal/xmlrpc"
 )
 
 // startCCU spins up a VirtualCCU on an ephemeral port pair and returns
@@ -69,12 +70,12 @@ func freePort(t *testing.T) int {
 func TestXMLRPCListDevices(t *testing.T) {
 	v := startCCU(t)
 	url := "http://" + v.XMLRPCAddr().String() + "/"
-	client := xmlrpc.NewClient(url)
-	resp, err := client.Call(context.Background(), "listDevices", nil)
+	client := newXMLRPCClient(t, url)
+	resp, err := client.Call(context.Background(), "listDevices")
 	if err != nil {
 		t.Fatalf("listDevices: %v", err)
 	}
-	arr, ok := resp.(xmlrpc.ArrayValue)
+	arr, ok := resp.(value.Array)
 	if !ok {
 		t.Fatalf("want array, got %T", resp)
 	}
@@ -86,24 +87,24 @@ func TestXMLRPCListDevices(t *testing.T) {
 func TestXMLRPCSetGetValue(t *testing.T) {
 	v := startCCU(t)
 	url := "http://" + v.XMLRPCAddr().String() + "/"
-	client := xmlrpc.NewClient(url)
-	_, err := client.Call(context.Background(), "setValue", []xmlrpc.Value{
-		xmlrpc.StringValue("VCU2822385:1"),
-		xmlrpc.StringValue("SMOKE_DETECTOR_COMMAND"),
-		xmlrpc.IntValue(1),
-		xmlrpc.BoolValue(true),
-	})
+	client := newXMLRPCClient(t, url)
+	_, err := client.Call(context.Background(), "setValue",
+		value.String("VCU2822385:1"),
+		value.String("SMOKE_DETECTOR_COMMAND"),
+		value.Int(1),
+		value.Bool(true),
+	)
 	if err != nil {
 		t.Fatalf("setValue: %v", err)
 	}
-	got, err := client.Call(context.Background(), "getValue", []xmlrpc.Value{
-		xmlrpc.StringValue("VCU2822385:1"),
-		xmlrpc.StringValue("SMOKE_DETECTOR_COMMAND"),
-	})
+	got, err := client.Call(context.Background(), "getValue",
+		value.String("VCU2822385:1"),
+		value.String("SMOKE_DETECTOR_COMMAND"),
+	)
 	if err != nil {
 		t.Fatalf("getValue: %v", err)
 	}
-	if i, ok := xmlrpc.AsInt(got); !ok || i != 1 {
+	if i, err := value.AsInt(got); err != nil || i != 1 {
 		t.Fatalf("getValue returned %v", got)
 	}
 }
@@ -152,13 +153,13 @@ func TestXMLRPCGetVersionHomegearMode(t *testing.T) {
 func callGetVersion(t *testing.T, v *virtualccu.VirtualCCU) string {
 	t.Helper()
 	url := "http://" + v.XMLRPCAddr().String() + "/"
-	client := xmlrpc.NewClient(url)
-	got, err := client.Call(context.Background(), "getVersion", nil)
+	client := newXMLRPCClient(t, url)
+	got, err := client.Call(context.Background(), "getVersion")
 	if err != nil {
 		t.Fatalf("getVersion: %v", err)
 	}
-	s, ok := xmlrpc.AsString(got)
-	if !ok {
+	s, err := value.AsString(got)
+	if err != nil {
 		t.Fatalf("getVersion returned non-string: %T", got)
 	}
 	return s
@@ -457,8 +458,8 @@ func TestControlPortInjectsFaultsAndRestartsInterfaces(t *testing.T) {
 	ctrl := httptest.NewServer(v.ControlHandler())
 	t.Cleanup(ctrl.Close)
 	ip := v.InterfaceAddr(hmconst.InterfaceHmIPRF).String()
-	rf := xmlrpc.NewClient("http://" + v.InterfaceAddr(hmconst.InterfaceBidCosRF).String() + "/")
-	hmip := xmlrpc.NewClient("http://" + ip + "/")
+	rf := newXMLRPCClient(t, "http://"+v.InterfaceAddr(hmconst.InterfaceBidCosRF).String()+"/")
+	hmip := newXMLRPCClient(t, "http://"+ip+"/")
 
 	// A fault on HmIP-RF only.
 	status, _ := control(t, ctrl.URL, "injectFault", hmconst.InterfaceHmIPRF,
@@ -466,11 +467,11 @@ func TestControlPortInjectsFaultsAndRestartsInterfaces(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("injectFault status %d", status)
 	}
-	var fault *xmlrpc.Fault
-	if _, err := hmip.Call(context.Background(), "getVersion", nil); !errors.As(err, &fault) || fault.Code != -2 {
+	var fault *hmrpc.Fault
+	if _, err := hmip.Call(context.Background(), "getVersion"); !errors.As(err, &fault) || fault.Code != -2 {
 		t.Fatalf("HmIP-RF getVersion: %v, want the injected -2", err)
 	}
-	if _, err := rf.Call(context.Background(), "getVersion", nil); err != nil {
+	if _, err := rf.Call(context.Background(), "getVersion"); err != nil {
 		t.Fatalf("BidCos-RF hit by an HmIP-RF rule: %v", err)
 	}
 
@@ -485,7 +486,7 @@ func TestControlPortInjectsFaultsAndRestartsInterfaces(t *testing.T) {
 	if status, _ := control(t, ctrl.URL, "startInterface", hmconst.InterfaceHmIPRF, true); status != http.StatusOK {
 		t.Fatalf("startInterface status %d", status)
 	}
-	if _, err := hmip.Call(context.Background(), "getVersion", nil); err != nil {
+	if _, err := hmip.Call(context.Background(), "getVersion"); err != nil {
 		t.Fatalf("restarted interface: %v", err)
 	}
 	if status, _ := control(t, ctrl.URL, "restartInterface", hmconst.InterfaceHmIPRF, 50, false); status != http.StatusOK {
@@ -517,12 +518,12 @@ func TestControlPortWriteLog(t *testing.T) {
 	v := startInterfaceCCU(t, virtualccu.Realism{})
 	ctrl := httptest.NewServer(v.ControlHandler())
 	t.Cleanup(ctrl.Close)
-	rf := xmlrpc.NewClient("http://" + v.InterfaceAddr(hmconst.InterfaceBidCosRF).String() + "/")
+	rf := newXMLRPCClient(t, "http://"+v.InterfaceAddr(hmconst.InterfaceBidCosRF).String()+"/")
 	root := v.InterfaceRPC(hmconst.InterfaceBidCosRF).SupportedDevices()["HM-LC-Sw1-Pl-2"]
 
-	if _, err := rf.Call(context.Background(), "setValue", []xmlrpc.Value{
-		xmlrpc.StringValue(root + ":1"), xmlrpc.StringValue("STATE"), xmlrpc.BoolValue(true),
-	}); err != nil {
+	if _, err := rf.Call(context.Background(), "setValue",
+		value.String(root+":1"), value.String("STATE"), value.Bool(true),
+	); err != nil {
 		t.Fatalf("setValue: %v", err)
 	}
 	_, body := control(t, ctrl.URL, "writeLog")
@@ -544,12 +545,12 @@ func TestControlPortWriteLog(t *testing.T) {
 // getServiceMessages with the empty string.
 func TestRealismInterfaceQuirksOnTheWire(t *testing.T) {
 	v := startInterfaceCCU(t, virtualccu.RealismCCU())
-	rf := xmlrpc.NewClient("http://" + v.InterfaceAddr(hmconst.InterfaceBidCosRF).String() + "/")
-	resp, err := rf.Call(context.Background(), "getServiceMessages", nil)
+	rf := newXMLRPCClient(t, "http://"+v.InterfaceAddr(hmconst.InterfaceBidCosRF).String()+"/")
+	resp, err := rf.Call(context.Background(), "getServiceMessages")
 	if err != nil {
 		t.Fatalf("getServiceMessages: %v", err)
 	}
-	if s, ok := resp.(xmlrpc.StringValue); !ok || s != "" {
+	if s, ok := resp.(value.String); !ok || s != "" {
 		t.Fatalf("rfd getServiceMessages = %#v, want the empty string", resp)
 	}
 }

@@ -24,10 +24,10 @@ import (
 	"testing"
 	"time"
 
-	"sukramj.dev/godevccu/internal/binrpc"
+	hmrpc "sukramj.dev/go-hmrpc"
+	"sukramj.dev/go-hmrpc/value"
 	"sukramj.dev/godevccu/internal/ccu"
 	"sukramj.dev/godevccu/internal/hmconst"
-	"sukramj.dev/godevccu/internal/xmlrpc"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -343,39 +343,39 @@ func TestInitSemanticsResendsHmIPDevices(t *testing.T) {
 
 func TestInjectedFaultAppliesTimesThenClears(t *testing.T) {
 	srv, url := serveRPC(t, newRPC(t))
-	client := xmlrpc.NewClient(url)
-	srv.InjectFault(ccu.FaultRule{Method: "getVersion", Times: 2, Fault: &xmlrpc.Fault{Code: -2, Message: "Invalid device"}})
+	client := newXMLRPCClient(t, url)
+	srv.InjectFault(ccu.FaultRule{Method: "getVersion", Times: 2, Fault: &hmrpc.Fault{Code: -2, Message: "Invalid device"}})
 
 	for i := range 2 {
-		_, err := client.Call(context.Background(), "getVersion", nil)
-		var fault *xmlrpc.Fault
+		_, err := client.Call(context.Background(), "getVersion")
+		var fault *hmrpc.Fault
 		if !errors.As(err, &fault) || fault.Code != -2 {
 			t.Fatalf("call %d: err = %v, want fault -2", i+1, err)
 		}
 	}
-	if _, err := client.Call(context.Background(), "getVersion", nil); err != nil {
+	if _, err := client.Call(context.Background(), "getVersion"); err != nil {
 		t.Fatalf("third call: %v, want the rule used up", err)
 	}
 	// Other methods are not affected by a method-specific rule.
-	srv.InjectFault(ccu.FaultRule{Method: "getVersion", Fault: &xmlrpc.Fault{Code: -1}})
-	if _, err := client.Call(context.Background(), "listDevices", nil); err != nil {
+	srv.InjectFault(ccu.FaultRule{Method: "getVersion", Fault: &hmrpc.Fault{Code: -1}})
+	if _, err := client.Call(context.Background(), "listDevices"); err != nil {
 		t.Fatalf("listDevices hit by a getVersion rule: %v", err)
 	}
 }
 
 func TestInjectedCloseAndDelay(t *testing.T) {
 	srv, url := serveRPC(t, newRPC(t))
-	client := xmlrpc.NewClient(url)
+	client := newXMLRPCClient(t, url)
 
 	srv.InjectFault(ccu.FaultRule{CloseConnection: true})
-	_, err := client.Call(context.Background(), "getVersion", nil)
-	if err == nil || !xmlrpc.IsTransport(err) {
+	_, err := client.Call(context.Background(), "getVersion")
+	if err == nil || !errors.Is(err, hmrpc.ErrNoConnection) {
 		t.Fatalf("err = %v, want a transport error", err)
 	}
 
 	srv.InjectFault(ccu.FaultRule{Method: "getVersion", Delay: 150 * time.Millisecond})
 	start := time.Now()
-	if _, err := client.Call(context.Background(), "getVersion", nil); err != nil {
+	if _, err := client.Call(context.Background(), "getVersion"); err != nil {
 		t.Fatalf("delayed call: %v", err)
 	}
 	if elapsed := time.Since(start); elapsed < 150*time.Millisecond {
@@ -387,12 +387,12 @@ func TestInjectedCloseAndDelay(t *testing.T) {
 // the connection closes.
 func TestInjectedHangReleasedByClearFaults(t *testing.T) {
 	srv, url := serveRPC(t, newRPC(t))
-	client := xmlrpc.NewClient(url)
+	client := newXMLRPCClient(t, url)
 	srv.InjectFault(ccu.FaultRule{Method: "ping", Hang: true})
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := client.Call(context.Background(), "ping", []xmlrpc.Value{xmlrpc.StringValue("x")})
+		_, err := client.Call(context.Background(), "ping", value.String("x"))
 		done <- err
 	}()
 	select {
@@ -417,16 +417,16 @@ func TestInjectedFaultOverBINRPC(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.StopBINRPC() })
-	client := binrpc.NewClient("xmlrpc_bin://" + srv.BINRPCLocalAddr().String())
+	client := newBINRPCClient(t, srv.BINRPCLocalAddr().String())
 
-	srv.InjectFault(ccu.FaultRule{Method: "getVersion", Fault: &xmlrpc.Fault{Code: -5, Message: "x"}})
-	_, err := client.Call(context.Background(), "getVersion", nil)
-	var fault *xmlrpc.Fault
+	srv.InjectFault(ccu.FaultRule{Method: "getVersion", Fault: &hmrpc.Fault{Code: -5, Message: "x"}})
+	_, err := client.Call(context.Background(), "getVersion")
+	var fault *hmrpc.Fault
 	if !errors.As(err, &fault) || fault.Code != -5 {
 		t.Fatalf("err = %v, want fault -5", err)
 	}
 	srv.InjectFault(ccu.FaultRule{Method: "getVersion", CloseConnection: true})
-	if _, err := client.Call(context.Background(), "getVersion", nil); err == nil || errors.As(err, &fault) {
+	if _, err := client.Call(context.Background(), "getVersion"); err == nil || errors.As(err, &fault) {
 		t.Fatalf("err = %v, want a closed connection", err)
 	}
 }
@@ -458,7 +458,7 @@ func TestSuspendRefusesAndResumeRebindsSamePort(t *testing.T) {
 	if got := srv.LocalAddr().String(); got != addr {
 		t.Fatalf("resumed on %s, want %s", got, addr)
 	}
-	if _, err := xmlrpc.NewClient(url).Call(context.Background(), "getVersion", nil); err != nil {
+	if _, err := newXMLRPCClient(t, url).Call(context.Background(), "getVersion"); err != nil {
 		t.Fatalf("resumed interface: %v", err)
 	}
 	if rpc.ClientServerInitialized("client") {
@@ -510,7 +510,7 @@ func TestDropConnectionsForgetsClients(t *testing.T) {
 	if rpc.ClientServerInitialized("client") {
 		t.Fatal("client still registered after dropConnection")
 	}
-	if _, err := xmlrpc.NewClient(url).Call(context.Background(), "getVersion", nil); err != nil {
+	if _, err := newXMLRPCClient(t, url).Call(context.Background(), "getVersion"); err != nil {
 		t.Fatalf("interface not back after dropConnection: %v", err)
 	}
 }
@@ -523,13 +523,13 @@ func TestWriteLogRecordsClientWritesOnly(t *testing.T) {
 	rpc := newRPC(t)
 	_, url := serveRPC(t, rpc)
 	root := rootOf(t, rpc, "HmIP-SWSD")
-	client := xmlrpc.NewClient(url)
+	client := newXMLRPCClient(t, url)
 
 	// Read-only parameter written through the wire: recorded with the
 	// fault.
-	_, _ = client.Call(context.Background(), "setValue", []xmlrpc.Value{
-		xmlrpc.StringValue(root + ":0"), xmlrpc.StringValue("NO_SUCH_PARAMETER"), xmlrpc.BoolValue(true),
-	})
+	_, _ = client.Call(context.Background(), "setValue",
+		value.String(root+":0"), value.String("NO_SUCH_PARAMETER"), value.Bool(true),
+	)
 	// A device report is the simulator's own write: not recorded.
 	_ = rpc.SimulateDeviceEvent(root+":0", "UNREACH", true)
 
@@ -747,7 +747,7 @@ func TestServiceMessagesFault(t *testing.T) {
 	rpc := newRPCWith(t, hmconst.InterfaceHmIPRF, "HmIP-SWSD")
 	rpc.EnableServiceMessagesFault()
 	_, err := rpc.ServiceMessagesAnswer()
-	var fault *xmlrpc.Fault
+	var fault *hmrpc.Fault
 	if !errors.As(err, &fault) || fault.Message != "Invalid XML-RPC message" {
 		t.Fatalf("err = %v, want the unknown-method fault", err)
 	}
@@ -762,7 +762,7 @@ func TestQuirkMetadata(t *testing.T) {
 	rf := newRPCWith(t, hmconst.InterfaceBidCosRF, "HM-LC-Sw1-Pl-2")
 	rf.EnableQuirks()
 	root := rootOf(t, rf, "HM-LC-Sw1-Pl-2")
-	var fault *xmlrpc.Fault
+	var fault *hmrpc.Fault
 	if _, err := rf.GetMetadata(root, "unset"); !errors.As(err, &fault) || fault.Message != "Failure" {
 		t.Fatalf("rfd getMetadata of an unset key: err = %v, want -1 Failure", err)
 	}

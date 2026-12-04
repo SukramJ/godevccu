@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"sukramj.dev/go-hmrpc/value"
 	"sukramj.dev/godevccu/internal/hmconst"
-	"sukramj.dev/godevccu/internal/xmlrpc"
 )
 
 // Introspection logs.
@@ -110,7 +110,7 @@ type loggedRemote struct {
 
 func (l *loggedRemote) URL() string { return l.inner.URL() }
 
-func (l *loggedRemote) Call(ctx context.Context, method string, params []xmlrpc.Value) (xmlrpc.Value, error) {
+func (l *loggedRemote) Call(ctx context.Context, method string, params []value.Value) (value.Value, error) {
 	entry := &CallbackEntry{Interface: l.interfaceID, URL: l.inner.URL(), Method: method, SentAt: time.Now()}
 	l.log.add(entry)
 	result, err := l.inner.Call(ctx, method, params)
