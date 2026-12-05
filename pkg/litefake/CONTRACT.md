@@ -404,3 +404,29 @@ named with the occulited commit that introduced it:
   `errors` with fault -3, an unknown address with fault -2. litefake reads every description from its
   interface process when it is asked and keeps no cache; it takes the key's version from the description of
   the address asked, which the box's documents do not specify.
+- **Add-on interfaces** (occulited task 169; read at occulited `818ea22`, 2026-12-05). A row of
+  `GET /api/rpc/v1/interfaces` carries `addon: "<add-on id>"` when an add-on provides the interface
+  (the Logic add-on's is `"logic"`), and no `addon` key for the system's own interface processes;
+  `/version`'s `interfaces` and `hello` stay without it. The box re-reads its interface list when an
+  add-on is installed or removed. A new interface is published as `interface` `added` and listed with
+  `running: false` until the subscriber's `init` succeeds, which is published as `up`; a removed one is
+  deregistered (`init` with an empty id) and published as `removed`. The subscriber treats an add-on
+  interface like a radio daemon's and passes its `event`, `newDevices`, `deleteDevices` and
+  `updateDevice` on unfiltered. litefake models one add-on, Logic (below), from the start
+  (`Options.Logic`) or installed and removed while it runs (`AttachLogic`, `DetachLogic`).
+- **The Logic add-on's interface process** (lite-addon-logic, MIT; `internal/rpciface` at `0581dfb`,
+  v1.0.0-beta.7-1 — a separate project, not occulited). One device per system variable (`var-<key>`,
+  `LOGIC-VARIABLE`) and program (`prg-<key>`, `LOGIC-PROGRAM`), channels `:0` (`MAINTENANCE`) and `:1`
+  (`VARIABLE`, `ALARM` or `PROGRAM`) with every datapoint on `:1`; `:1`'s `FLAGS` carry visible (1) and
+  internal (2); the device's `FIRMWARE` is a fingerprint of its datapoint descriptions. A variable's
+  `VALUE` is `BOOL`, `FLOAT` (unit, limits), `ENUM` (by index, `VALUE_LIST`) or `STRING`, without the
+  write operation for a read-only value; an alarm adds `ACKNOWLEDGE`, `COUNT`, `FIRST`, `LAST`. A
+  program has `ACTIVE`, `RUN`, `RUN_THEN` (no operation when the program is not operable) and
+  `LAST_RUN`. An imported object's device description carries `LOGIC_REGA_ID`, `LOGIC_DESCRIPTION`
+  and, when the import knew it, `LOGIC_REGA_SERIAL`; an object made in Logic carries none. On `init`
+  the process asks the subscriber's `listDevices` and sends `newDevices` for what it lacks; a change of
+  shape is `deleteDevices` + `newDevices`, of origin or description `updateDevice` with hint 0, a value
+  an `event` inside `system.multicall`. Names go to the metadata store under `Logic.<address>`,
+  `Logic.<address>:0` (`<name>:0`) and `Logic.<address>:1`. litefake does not evaluate programs or
+  compute values: `RUN` and `RUN_THEN` are recorded (`LogicRuns`), and a test sets values, `ACTIVE`
+  and `LAST_RUN` through knobs.

@@ -279,6 +279,22 @@ fixed address instead of the loopback-ephemeral test default. Knobs
 steer readiness, interface outages, process restarts, dropped streams,
 forced overflow and the token table from a test.
 
+**Add-on interfaces: Logic.** `Options.Logic` starts the box with the
+Logic add-on's interface process, which `/api/rpc/v1/interfaces` lists
+with `addon: "logic"`; `Fake.AttachLogic` / `Fake.DetachLogic` install
+and remove it while the fake runs (stream: `interface` `added`, `up`,
+`removed`). Variables (`var-<key>`, `LOGIC-VARIABLE`) and programs
+(`prg-<key>`, `LOGIC-PROGRAM`) are devices with their values on `:1`;
+an imported one carries `LOGIC_REGA_ID`, `LOGIC_REGA_SERIAL` and
+`LOGIC_DESCRIPTION` on its device description; names land in the
+metadata store under `Logic.<address>`. Client writes meet the add-on's
+checks (read-only, limits, operable) and become events;
+`SetLogicValue`, `SetLogicActive` and `SetLogicLastRun` change state as
+the add-on itself would, `PutLogicVariable`, `PutLogicProgram` and
+`DeleteLogicObject` announce `newDevices`, `deleteDevices` and
+`updateDevice`, and `LogicRuns` lists the accepted `RUN` / `RUN_THEN`.
+Programs are not evaluated.
+
 The wire contract the package is implemented from is kept verbatim in
 [`pkg/litefake/CONTRACT.md`](pkg/litefake/CONTRACT.md); it is our own
 condensation of occulited's documented HTTP API — occulited is

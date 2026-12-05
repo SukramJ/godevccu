@@ -42,6 +42,9 @@ type interfaceInfo struct {
 	Protocol string `json:"protocol"`
 	URLPath  string `json:"url_path"`
 	Running  bool   `json:"running"`
+	// Addon names the add-on that provides the interface; absent for the
+	// system's own interface processes.
+	Addon string `json:"addon,omitempty"`
 }
 
 // handleInterfaces answers GET /api/rpc/v1/interfaces, sorted by name.
@@ -59,6 +62,7 @@ func (f *Fake) handleInterfaces(w http.ResponseWriter, r *http.Request) {
 			Protocol: "xmlrpc",
 			URLPath:  "/api/rpc/v1/xmlrpc/" + n,
 			Running:  !st.down,
+			Addon:    st.addon,
 		})
 	}
 	writeJSON(w, http.StatusOK, out)
