@@ -144,6 +144,10 @@ type Options struct {
 	Hostname string
 	// Logger receives the simulator's and the fake's logs. Nil discards.
 	Logger *slog.Logger
+	// Logic installs the Logic add-on from the start: its interface
+	// process is listed with addon "logic" and subscribed like the
+	// others. Nil starts without it; [Fake.AttachLogic] installs it later.
+	Logic *LogicOptions
 	// TLS serves the API over HTTPS with a certificate no CA signed, the
 	// way a box presents its self-signed one; pairing then reports and
 	// binds the certificate's fingerprint.
@@ -173,8 +177,11 @@ type ifaceState struct {
 	daemonURL  string
 	down       bool
 	registered bool
-	events     uint64
-	calls      uint64
+	// addon is the add-on that provides the interface; empty for the
+	// system's own interface processes.
+	addon  string
+	events uint64
+	calls  uint64
 }
 
 // Fake is a running fake openccu-lite box.
@@ -201,6 +208,8 @@ type Fake struct {
 	heartbeat     time.Duration
 	metaHeartbeat time.Duration
 	ifaces        map[string]*ifaceState
+	callbacks     map[string]http.Handler
+	logic         *logicProcess
 	calls         []Call
 	deviations    map[Deviation]bool
 
@@ -246,6 +255,7 @@ func Start(ctx context.Context, opts Options) (*Fake, error) {
 		ready:     !opts.StartNotReady,
 		heartbeat: opts.HeartbeatInterval,
 		ifaces:    make(map[string]*ifaceState, len(opts.Interfaces)),
+		callbacks: make(map[string]http.Handler, len(opts.Interfaces)),
 		done:      make(chan struct{}),
 	}
 	f.meta = newMetaStore(opts.Meta, opts.MetaLog, opts.MetaQueue)
@@ -270,6 +280,7 @@ func Start(ctx context.Context, opts Options) (*Fake, error) {
 			path = "/groups"
 		}
 		f.ifaces[name] = &ifaceState{name: name, daemonURL: "http://" + addr.String() + path}
+		f.callbacks[name] = f.callbackFor(name)
 	}
 
 	f.cb = httptest.NewServer(f.callbackHandler())
@@ -294,7 +305,13 @@ func Start(ctx context.Context, opts Options) (*Fake, error) {
 	}
 	f.srv = srv
 
-	for _, name := range opts.Interfaces {
+	if opts.Logic != nil {
+		if _, err := f.attachLogic(*opts.Logic); err != nil {
+			_ = f.Close()
+			return nil, err
+		}
+	}
+	for _, name := range f.interfaceNames() {
 		if err := f.subscribe(ctx, name); err != nil {
 			_ = f.Close()
 			return nil, err
@@ -384,6 +401,12 @@ func (f *Fake) Close() error {
 			f.srv.Close()
 		}
 		err = f.v.Stop()
+		f.mu.Lock()
+		logic := f.logic
+		f.mu.Unlock()
+		if logic != nil {
+			logic.close()
+		}
 		if f.cb != nil {
 			f.cb.Close()
 		}

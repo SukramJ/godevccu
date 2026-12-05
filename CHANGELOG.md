@@ -9,6 +9,28 @@ is excluded from the stability promise.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-05
+
+### Added
+
+- `litefake` models add-on interfaces and the Logic add-on: an
+  interface row carries `addon` (occulited `818ea22`), `Options.Logic`
+  starts the box with the Logic interface process, and
+  `Fake.AttachLogic` / `Fake.DetachLogic` install and remove it at
+  runtime with `interface` `added` → `up` and `removed` on the stream.
+  The process serves the add-on's devices (`LOGIC-VARIABLE`,
+  `LOGIC-PROGRAM`, values on `:1`, `LOGIC_REGA_ID` /
+  `LOGIC_REGA_SERIAL` / `LOGIC_DESCRIPTION` on imported objects),
+  reads, checked writes, events, `updateDevice` on an origin change
+  and names in the metadata store, as lite-addon-logic `0581dfb`
+  does. Knobs set values, `ACTIVE` and `LAST_RUN`; programs are not
+  evaluated. See `pkg/litefake/CONTRACT.md`.
+
+### Changed
+
+- The fake's callback endpoint follows the interface list, so an
+  interface added while the fake runs gets one.
+
 ## [0.15.0] - 2026-12-04
 
 ### Added

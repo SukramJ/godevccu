@@ -35,15 +35,28 @@ import (
 func callerID(iface string) string { return "occulited_" + iface }
 
 // callbackHandler serves /cb/<iface>, one mux per interface so every
-// callback is attributed to the interface process that sent it.
+// callback is attributed to the interface process that sent it. The set
+// follows the interface list, so an add-on interface installed while the
+// fake runs gets its endpoint and a removed one loses it.
 func (f *Fake) callbackHandler() http.Handler {
-	mux := http.NewServeMux()
-	for _, name := range f.opts.Interfaces {
-		rpcMux := hmrpc.NewMux()
-		f.registerCallbacks(rpcMux, name)
-		mux.Handle("/cb/"+name, withBatch(xmlrpc.NewServer(rpcMux, xmlrpc.WithLogger(f.logger))))
-	}
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name, ok := strings.CutPrefix(r.URL.Path, "/cb/")
+		f.mu.Lock()
+		h := f.callbacks[name]
+		f.mu.Unlock()
+		if !ok || h == nil {
+			http.NotFound(w, r)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// callbackFor builds the callback endpoint of one interface.
+func (f *Fake) callbackFor(name string) http.Handler {
+	rpcMux := hmrpc.NewMux()
+	f.registerCallbacks(rpcMux, name)
+	return withBatch(xmlrpc.NewServer(rpcMux, xmlrpc.WithLogger(f.logger)))
 }
 
 // batchKey carries the per-request batch slot through the mux.
