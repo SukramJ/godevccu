@@ -256,9 +256,14 @@ Use this appendix as the contract; do not consult occulited source.
   (re-snapshot); one mutation may emit several events with the **same** revision. `?since=<rev>`
   replays events with revision > rev; `{"kind":"resync","revision":N}` when since < 0, since > current,
   not an integer, or older than the retained log (≤ 1000 events, **memory only** — after an occulited
-  restart any `since` below the current revision resyncs). Heartbeat `: ping` every **30 s**. Slow
-  subscriber: 64-slot queue, **overflow drops silently** → detect a revision gap. No stream limit. No
-  WebSocket variant (`/api/meta/v1/events` is 404).
+  restart any `since` below the current revision resyncs). Heartbeat `: ping` every **30 s**. Since
+  occulited `201da94` (openccu-lite 2.2.0-rc.1) **a revision is always delivered whole**, live and in a
+  replay: the replay never starts inside a revision (a trim that cuts into one drops it whole), and a
+  subscriber whose queue (1000 events plus one slot kept free) cannot take the whole next revision gets
+  none of it — `{"kind":"resync","revision":N}` for that revision, then the stream **ends**; the
+  consumer re-snapshots and reconnects with `?since=`. A revision gap is still treated as a resync
+  (older boxes dropped overflowing events silently; `DeviateMetaDropEvent` models that gap). No stream
+  limit. No WebSocket variant (`/api/meta/v1/events` is 404).
 
 ### A.7 System API endpoints Loom uses — `/api/system/v1`
 

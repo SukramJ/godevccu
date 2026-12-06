@@ -9,6 +9,19 @@ is excluded from the stability promise.
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-06
+
+### Changed
+
+- `litefake`'s metadata change stream delivers a revision whole or
+  not at all, as occulited `201da94` (openccu-lite 2.2.0-rc.1) does:
+  a subscriber whose queue cannot take every event of the next
+  revision gets one `{"kind":"resync","revision":N}` for it and its
+  stream ends, instead of losing the events that did not fit. The
+  retained log drops a revision whole when trimming cuts into it.
+  `DefaultMetaQueue` is now `DefaultMetaLog + 1` (1001, was 64).
+  `DeviateMetaDropEvent` still models an older box's revision gap.
+
 ## [0.16.0] - 2026-12-05
 
 ### Added

@@ -305,26 +305,47 @@ func objectEvents(before, after metaState) []MetaEvent {
 	return out
 }
 
-// publishLocked appends events to the retained log and fans them out.
-// A subscriber whose queue is full loses the event silently; it can
-// only notice by the revision gap.
+// publishLocked appends the events of one revision to the retained log
+// and fans them out. A revision reaches a subscriber whole or not at
+// all (CONTRACT.md, change stream): a subscriber whose queue has room
+// for every event plus the one slot always kept free gets them all; any
+// other subscriber gets a single resync for the revision in that free
+// slot, is removed, and its queue is closed, which ends its stream.
 func (s *metaStore) publishLocked(events []MetaEvent) {
-	for i := range events {
-		ev := &events[i]
-		s.log = append(s.log, *ev)
-		for sub := range s.subs {
-			select {
-			case sub.queue <- *ev:
-			default:
+	if len(events) == 0 {
+		return
+	}
+	s.log = append(s.log, events...)
+	for sub := range s.subs {
+		if cap(sub.queue)-len(sub.queue) > len(events) {
+			for i := range events {
+				sub.queue <- events[i]
 			}
+			continue
 		}
+		sub.queue <- MetaEvent{Kind: "resync", Revision: events[0].Revision}
+		close(sub.queue)
+		delete(s.subs, sub)
 	}
-	if over := len(s.log) - s.logMax; over > 0 {
-		for i := range s.log[:over] {
-			s.droppedThrough = max(s.droppedThrough, s.log[i].Revision)
-		}
-		s.log = append([]MetaEvent(nil), s.log[over:]...)
+	s.trimLogLocked()
+}
+
+// trimLogLocked bounds the retained log to logMax events. A cut inside
+// a revision drops that revision whole, so a replay never starts with
+// the tail of one; droppedThrough then names it and a since before it
+// resyncs.
+func (s *metaStore) trimLogLocked() {
+	cut := len(s.log) - s.logMax
+	if cut <= 0 {
+		return
 	}
+	for cut < len(s.log) && s.log[cut].Revision == s.log[cut-1].Revision {
+		cut++
+	}
+	for i := range s.log[:cut] {
+		s.droppedThrough = max(s.droppedThrough, s.log[i].Revision)
+	}
+	s.log = append([]MetaEvent(nil), s.log[cut:]...)
 }
 
 // seed replaces the whole store and emits one import event.

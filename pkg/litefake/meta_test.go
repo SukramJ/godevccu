@@ -451,3 +451,86 @@ func TestFakeRequiresContentLengthOnWrites(t *testing.T) {
 		t.Errorf("DELETE with {}: %d", resp.StatusCode)
 	}
 }
+
+// bulkThree is an objects:bulk that emits three events in one revision.
+const bulkThree = `{"set":{"HmIP-RF.VCU2128127":{"name":"A"},"HmIP-RF.NEW1":{"name":"B"}},"delete":["BidCos-RF.VCU0000321"]}`
+
+// TestMetaStreamRevisionTooLargeForQueueResyncsAndEnds pins the
+// whole-revision rule live: a revision that does not fit the free queue
+// room (minus the slot kept for the resync) delivers none of its events,
+// one resync with its revision instead, and then the stream ends.
+func TestMetaStreamRevisionTooLargeForQueueResyncsAndEnds(t *testing.T) {
+	f := startFake(t, litefake.Options{Meta: litefake.DefaultMeta(), MetaQueue: 3})
+	s, _ := openRaw(t, f, "/api/meta/v1/events/sse", litefake.DefaultToken)
+	if fr, _ := s.next(t, waitFrame); fr.comment != "connected" {
+		t.Fatalf("first frame %+v", fr)
+	}
+	resp, body := send(t, f, http.MethodPost, "/api/meta/v1/objects:bulk", litefake.DefaultToken, bulkThree)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("bulk: %d %s", resp.StatusCode, body)
+	}
+	if ev := nextData(t, s); ev.Kind != "resync" || ev.Revision != 2 {
+		t.Fatalf("first frame after the bulk %+v, want resync of revision 2", ev)
+	}
+	for _, fr := range s.expectEnd(t, waitFrame) {
+		if fr.data != "" {
+			t.Errorf("data after the resync: %s", fr.data)
+		}
+	}
+}
+
+// TestMetaStreamMultiEventRevisionArrivesWhole pins the other side: a
+// revision that fits is delivered with every one of its events.
+func TestMetaStreamMultiEventRevisionArrivesWhole(t *testing.T) {
+	f := startFake(t, litefake.Options{Meta: litefake.DefaultMeta(), MetaQueue: 4})
+	s, _ := openRaw(t, f, "/api/meta/v1/events/sse", litefake.DefaultToken)
+	if fr, _ := s.next(t, waitFrame); fr.comment != "connected" {
+		t.Fatalf("first frame %+v", fr)
+	}
+	resp, body := send(t, f, http.MethodPost, "/api/meta/v1/objects:bulk", litefake.DefaultToken, bulkThree)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("bulk: %d %s", resp.StatusCode, body)
+	}
+	refs := map[string]bool{}
+	for range 3 {
+		ev := nextData(t, s)
+		if ev.Kind == "resync" || ev.Revision != 2 {
+			t.Fatalf("event %+v, want revision 2", ev)
+		}
+		refs[ev.Ref] = true
+	}
+	if len(refs) != 3 {
+		t.Errorf("refs %v, want three distinct", refs)
+	}
+	if err := f.Meta().Rename("HmIP-RF.VCU2128127", "C"); err != nil {
+		t.Fatal(err)
+	}
+	if ev := nextData(t, s); ev.Kind != "object.updated" || ev.Revision != 3 {
+		t.Errorf("stream after the bulk %+v, want revision 3", ev)
+	}
+}
+
+// TestMetaStreamLogTrimNeverReplaysPartialRevision pins the replay side
+// of the whole-revision rule: once trimming cuts into a revision, a
+// since before it resyncs and a since at it replays only later ones.
+func TestMetaStreamLogTrimNeverReplaysPartialRevision(t *testing.T) {
+	f := startFake(t, litefake.Options{Meta: litefake.DefaultMeta(), MetaLog: 3})
+	if err := f.Meta().Rename("HmIP-RF.VCU2128127", "X"); err != nil { // revision 2
+		t.Fatal(err)
+	}
+	resp, body := send(t, f, http.MethodPost, "/api/meta/v1/objects:bulk", litefake.DefaultToken, bulkThree) // revision 3
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("bulk: %d %s", resp.StatusCode, body)
+	}
+	if err := f.Meta().Rename("HmIP-RF.VCU2128127", "Y"); err != nil { // revision 4 cuts into 3
+		t.Fatal(err)
+	}
+	r, _ := openRaw(t, f, "/api/meta/v1/events/sse?since=2", litefake.DefaultToken)
+	if ev := nextData(t, r); ev.Kind != "resync" || ev.Revision != 4 {
+		t.Errorf("since before the trimmed revision: %+v, want resync", ev)
+	}
+	r, _ = openRaw(t, f, "/api/meta/v1/events/sse?since=3", litefake.DefaultToken)
+	if ev := nextData(t, r); ev.Kind != "object.updated" || ev.Revision != 4 {
+		t.Errorf("since at the trimmed revision: %+v, want revision 4", ev)
+	}
+}
