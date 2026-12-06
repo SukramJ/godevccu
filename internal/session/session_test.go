@@ -33,18 +33,25 @@ func TestLoginLogout(t *testing.T) {
 }
 
 func TestRenewKeepsID(t *testing.T) {
-	m := session.New("Admin", "secret", 50*time.Millisecond, true)
+	// The timeout leaves each sleep 400 ms of margin: a sleep may
+	// overrun by a timer tick (about 15.6 ms on Windows) or by a loaded
+	// CI runner, and 30 ms sleeps against a 50 ms timeout expired the
+	// session before the renew.
+	const ttl = time.Second
+	const step = 600 * time.Millisecond
+	m := session.New("Admin", "secret", ttl, true)
 	id := m.Login("Admin", "secret")
-	time.Sleep(30 * time.Millisecond)
+	time.Sleep(step)
 	if got := m.Renew(id); got != id {
 		t.Fatalf("renew returned %q, want the same id %q", got, id)
 	}
 	if m.ActiveCount() != 1 {
 		t.Fatalf("ActiveCount after renew = %d, want 1", m.ActiveCount())
 	}
-	// Renew touched the session: 30 ms after it, the 50 ms timeout
-	// counted from login has passed, but the session is still live.
-	time.Sleep(30 * time.Millisecond)
+	// Renew touched the session: one step after it, the timeout counted
+	// from login has passed (two steps exceed it), but the session is
+	// still live.
+	time.Sleep(step)
 	if !m.Validate(id) {
 		t.Fatal("session should still be valid after renew")
 	}
