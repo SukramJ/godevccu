@@ -14,8 +14,11 @@ import (
 // Defaults of the metadata change stream.
 const (
 	DefaultMetaHeartbeatInterval = 30 * time.Second
-	DefaultMetaQueue             = 64
 	DefaultMetaLog               = 1000
+	// DefaultMetaQueue holds as many events as the replay keeps plus
+	// the slot kept free for a resync, so a revision the replay can
+	// serve also fits live.
+	DefaultMetaQueue = DefaultMetaLog + 1
 )
 
 // attachMeta registers a change-stream subscriber and computes what it
@@ -106,10 +109,16 @@ func (f *Fake) handleMetaStream(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-sub.kill:
 			return
-		case ev := <-sub.queue:
-			if f.deviates(DeviateMetaDropEvent) && (dropRev < 0 || dropRev == ev.Revision) {
-				// Lose every event of the first live revision, as a
-				// subscriber whose queue overflowed does.
+		case ev, open := <-sub.queue:
+			if !open {
+				// The store ended this subscriber after its resync
+				// frame, which was the last value in the queue.
+				return
+			}
+			if ev.Kind != "resync" && f.deviates(DeviateMetaDropEvent) && (dropRev < 0 || dropRev == ev.Revision) {
+				// Lose every event of the first live revision, as an
+				// older box whose subscriber queue overflowed did: the
+				// revision is missing from the wire, a gap.
 				dropRev = ev.Revision
 				continue
 			}
