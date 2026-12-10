@@ -9,6 +9,10 @@ is excluded from the stability promise.
 
 ## [Unreleased]
 
+### Changed
+
+- Go 1.27.5 (`go.mod` and the workflows).
+
 ## [0.16.1] - 2026-12-06
 
 ### Changed
