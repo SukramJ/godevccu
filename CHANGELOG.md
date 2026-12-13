@@ -9,9 +9,12 @@ is excluded from the stability promise.
 
 ## [Unreleased]
 
+## [0.16.2] - 2026-12-13
+
 ### Changed
 
 - Go 1.27.5 (`go.mod` and the workflows).
+- `sukramj.dev/go-hmrpc` v0.2.6 → v0.2.12.
 
 ## [0.16.1] - 2026-12-06
 
