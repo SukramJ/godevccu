@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"sukramj.dev/godevccu/internal/hmconst"
 	"sukramj.dev/godevccu/internal/rega"
@@ -102,6 +103,34 @@ func TestExecuteSysvarDescriptions(t *testing.T) {
 	}
 	if decoded != "000858A994D482:7" {
 		t.Fatalf("var 951 channel_address = %q, want 000858A994D482:7", decoded)
+	}
+}
+
+func TestExecuteSysvarDescriptionsCarryLastWriteAge(t *testing.T) {
+	st := state.New(hmconst.BackendModeOpenCCU, "TEST0001")
+	st.AddSystemVariable("Written", "FLOAT", 1.0, state.AddSystemVariableOpts{ID: 960})
+	st.SetSystemVariable("Written", 2.0)
+	// The age is in whole seconds; wait past one so a missing age (-1) and a
+	// stamp of "now" (0) both fail.
+	time.Sleep(1100 * time.Millisecond)
+	e := rega.New(st, nil)
+
+	res := e.Execute(`foreach (sVarId, dom.GetObject(ID_SYSTEM_VARIABLES).EnumIDs()) { object oVar = dom.GetObject(sVarId); Write(oVar.DPInfo().UriEncode()); }`)
+	if !res.Success {
+		t.Fatalf("execute failed: %s", res.Error)
+	}
+	var entries []struct {
+		ID  string `json:"id"`
+		Age *int64 `json:"last_write_age_seconds"`
+	}
+	if err := json.Unmarshal([]byte(res.Output), &entries); err != nil {
+		t.Fatalf("decode: %v — %s", err, res.Output)
+	}
+	if len(entries) != 1 || entries[0].Age == nil {
+		t.Fatalf("entries = %s, want one with last_write_age_seconds", res.Output)
+	}
+	if a := *entries[0].Age; a < 1 || a > 2 {
+		t.Fatalf("last_write_age_seconds = %d, want 1..2 after a write 1.1 s ago", a)
 	}
 }
 
