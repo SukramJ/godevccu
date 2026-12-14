@@ -9,6 +9,16 @@ is excluded from the stability promise.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-14
+
+### Added
+
+- The system-variable description script (`get_system_variable_descriptions.fn`)
+  answers `last_write_age_seconds` per variable: the whole seconds since its
+  last write, as the CCU's `system.Date("%s").ToInteger() - TimestampSeconds()`
+  gives it, or -1 for a stamp of 0. A client places the write on its own clock
+  without trusting the CCU's.
+
 ## [0.16.2] - 2026-12-13
 
 ### Changed

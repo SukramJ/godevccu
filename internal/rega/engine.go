@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"sukramj.dev/godevccu/internal/state"
 )
@@ -256,14 +257,27 @@ func (e *Engine) handleGetSysvars(_ string) string {
 // address) and is empty for unassigned variables. Registered ahead of
 // the generic ID_SYSTEM_VARIABLES handler so the description script is
 // answered in its own wire shape.
+//
+// last_write_age_seconds is the script's
+// system.Date("%s").ToInteger() - oVar.TimestampSeconds(): the whole
+// seconds since the variable's last write, same value or not, or -1 for a
+// variable whose stamp is 0 (never written since ReGa loaded it). The age,
+// not the stamp, is on the wire so a consumer can place the write on its
+// own clock without trusting the CCU's.
 func (e *Engine) handleGetSysvarDescriptions(_ string) string {
 	svs := e.state.SystemVariables()
 	out := make([]map[string]any, 0, len(svs))
+	now := time.Now().Unix()
 	for _, sv := range svs {
+		age := int64(-1)
+		if stamp := int64(sv.Timestamp); stamp > 0 {
+			age = now - stamp
+		}
 		out = append(out, map[string]any{
-			"id":              strconv.Itoa(sv.ID),
-			"description":     uriEncode(sv.Description),
-			"channel_address": uriEncode(sv.ChannelAddress),
+			"id":                     strconv.Itoa(sv.ID),
+			"description":            uriEncode(sv.Description),
+			"channel_address":        uriEncode(sv.ChannelAddress),
+			"last_write_age_seconds": age,
 		})
 	}
 	return mustJSON(out)
