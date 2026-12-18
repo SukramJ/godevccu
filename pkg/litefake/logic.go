@@ -56,6 +56,32 @@ const (
 	logicVersion   = "litefake-logic"
 )
 
+// The Logic add-on's system values: read-only numbers the add-on keeps
+// (the number of alarm messages) or the system feeds (service messages,
+// duty cycle, the sun's position). A variable with one of these keys is
+// a system value (lite-addon-logic internal/model/set.go:17-44 at
+// v1.0.0-beta.15).
+const (
+	LogicSystemAlarmMessages   = "alarm-messages"
+	LogicSystemServiceMessages = "service-messages"
+	LogicSystemDutyCycle       = "duty-cycle"
+	LogicSystemSunAzimuth      = "sun-azimuth"
+	LogicSystemSunElevation    = "sun-elevation"
+
+	// logicParamKnown says whether a system value's VALUE is one; only
+	// the system values have it (lite-addon-logic
+	// internal/rpciface/devices.go:69-74 at v1.0.0-beta.15).
+	logicParamKnown = "VALUE_KNOWN"
+)
+
+func logicIsSystemValue(key string) bool {
+	switch key {
+	case LogicSystemAlarmMessages, LogicSystemServiceMessages, LogicSystemDutyCycle, LogicSystemSunAzimuth, LogicSystemSunElevation:
+		return true
+	}
+	return false
+}
+
 // Operations and channel flags as Homematic descriptions carry them.
 const (
 	logicOpRead  = 1
@@ -90,6 +116,15 @@ type LogicOrigin struct {
 }
 
 // LogicVariable is one Logic variable.
+//
+// A variable whose key is a system value's (LogicSystemAlarmMessages
+// and the others) is a system value, as on the add-on: it must be a
+// LogicNumber, its VALUE is read-only whatever ReadOnly says, and it
+// carries VALUE_KNOWN. Without a Value it starts not known, as the
+// add-on's service messages, duty cycle and sun position do until they
+// are fed; the number of alarm messages is always known
+// (lite-addon-logic internal/engine/variables.go:455-464 at
+// v1.0.0-beta.15).
 type LogicVariable struct {
 	// Key is the stable key; the device address is var-<Key>.
 	Key  string
@@ -102,8 +137,8 @@ type LogicVariable struct {
 	Entries []string
 	// FalseLabel and TrueLabel are a bool's own texts, if any.
 	FalseLabel, TrueLabel string
-	// ReadOnly marks a system value, a computed value or a helper's: its
-	// VALUE has no write operation.
+	// ReadOnly marks a computed value or a helper's: its VALUE has no
+	// write operation. A system value is read-only without it.
 	ReadOnly bool
 	// Visible and Internal are the value channel's FLAGS bits.
 	Visible, Internal bool
@@ -112,7 +147,8 @@ type LogicVariable struct {
 	Description string
 	Origin      *LogicOrigin
 	// Value is the initial value: bool, float64, the entry (string) of a
-	// list, or string. Nil means the type's default.
+	// list, or string. Nil means the type's default, and for a system
+	// value other than the number of alarm messages: not known.
 	Value any
 }
 
@@ -146,9 +182,12 @@ type LogicRun struct {
 type logicVar struct {
 	def   LogicVariable
 	value any
-	count int
-	first time.Time
-	last  time.Time
+	// unknown marks a system value that is not known: VALUE reads 0 and
+	// VALUE_KNOWN false.
+	unknown bool
+	count   int
+	first   time.Time
+	last    time.Time
 }
 
 // logicPrg is a program with its current state.
@@ -276,12 +315,26 @@ func (p *logicProcess) putVariable(v LogicVariable) error {
 	if !validLogicKey(v.Key) {
 		return fmt.Errorf("litefake: logic variable key %q is not a Logic key", v.Key)
 	}
+	system := logicIsSystemValue(v.Key)
+	if system && v.Type != LogicNumber {
+		// the add-on describes every system value as a number
+		// (lite-addon-logic internal/rpciface/backend.go:33-44 at v1.0.0-beta.15)
+		return fmt.Errorf("litefake: logic system value %q must be a LogicNumber", v.Key)
+	}
 	st := &logicVar{def: v}
-	if prev := p.vars[v.Key]; prev != nil && prev.def.Type == v.Type {
-		st.value, st.count, st.first, st.last = prev.value, prev.count, prev.first, prev.last
+	prev := p.vars[v.Key]
+	if prev != nil && prev.def.Type == v.Type {
+		st.value, st.unknown, st.count, st.first, st.last = prev.value, prev.unknown, prev.count, prev.first, prev.last
+	} else if system && v.Key != LogicSystemAlarmMessages {
+		st.unknown = true
 	}
 	if v.Value != nil {
-		st.value = v.Value
+		st.value, st.unknown = v.Value, false
+	}
+	if st.unknown {
+		// a system value that is not known reads as 0 (lite-addon-logic
+		// internal/engine/variables.go:394-407 at v1.0.0-beta.15)
+		st.value = 0.0
 	}
 	if _, err := logicWire(st.def, st.value); err != nil || st.value == nil {
 		st.value = logicDefault(v)
@@ -324,12 +377,15 @@ func logicLimit(p *float64, fallback float64) float64 {
 	return fallback
 }
 
-// variableDevice describes a variable: VALUE, and for an alarm
-// ACKNOWLEDGE, COUNT, FIRST and LAST (lite-addon-logic devices.go:179-214).
+// variableDevice describes a variable: VALUE, for a system value
+// VALUE_KNOWN, and for an alarm ACKNOWLEDGE, COUNT, FIRST and LAST
+// (lite-addon-logic devices.go:179-214; VALUE_KNOWN and the system
+// value's read-only VALUE internal/rpciface/devices.go:204-233 at
+// v1.0.0-beta.15).
 func variableDevice(v LogicVariable) *logicDevice {
 	d := &logicDevice{address: logicPrefixVar + v.Key, typ: LogicTypeVariable, channel: "VARIABLE", origin: v.Origin, note: v.Description}
 	ops := logicOpRead | logicOpWrite | logicOpEvent
-	if v.ReadOnly {
+	if v.ReadOnly || logicIsSystemValue(v.Key) {
 		ops = logicOpRead | logicOpEvent
 	}
 	val := logicParam{name: "VALUE", ops: ops}
@@ -350,6 +406,9 @@ func variableDevice(v LogicVariable) *logicDevice {
 		val.typ, val.min, val.max, val.def = "STRING", "", "", ""
 	}
 	d.params = []logicParam{val}
+	if logicIsSystemValue(v.Key) {
+		d.params = append(d.params, logicParam{name: logicParamKnown, typ: "BOOL", ops: logicOpRead | logicOpEvent, min: false, max: true, def: false, order: 1})
+	}
 	if v.Type == LogicAlarm {
 		d.channel = "ALARM"
 		d.params = append(d.params,
@@ -918,6 +977,9 @@ func (p *logicProcess) read(d *logicDevice, name string) (value.Value, error) {
 	case "VALUE":
 		w, _ := logicWire(v.def, v.value)
 		return w, nil
+	case logicParamKnown:
+		// lite-addon-logic internal/rpciface/server.go:915-916 at v1.0.0-beta.15
+		return value.Bool(!v.unknown), nil
 	case "COUNT":
 		return value.Int(int32(v.count)), nil
 	case "FIRST":
@@ -1136,6 +1198,12 @@ func (p *logicProcess) writeLocked(d *logicDevice, name string, x any, outside b
 			return nil, logicFault(hmrpc.FaultInvalidParameter, "%s of %s: %v is outside the limits", name, d.address, f)
 		}
 	}
+	system := logicIsSystemValue(v.def.Key)
+	if system && !v.unknown && next == v.value {
+		// a system value told again unchanged is no event
+		// (lite-addon-logic internal/engine/variables.go:384-392 at v1.0.0-beta.15)
+		return nil, nil
+	}
 	now := time.Now()
 	changed := next != v.value
 	if v.def.Type == LogicAlarm {
@@ -1150,9 +1218,14 @@ func (p *logicProcess) writeLocked(d *logicDevice, name string, x any, outside b
 			v.count++
 		}
 	}
-	v.value, v.last = next, now
+	v.value, v.last, v.unknown = next, now, false
 	w, _ := logicWire(v.def, v.value)
 	events := [][3]any{{ch, "VALUE", w}}
+	if system {
+		// VALUE_KNOWN follows VALUE in the same multicall
+		// (lite-addon-logic internal/rpciface/server.go:313-316 at v1.0.0-beta.15)
+		events = append(events, [3]any{ch, logicParamKnown, true})
+	}
 	if v.def.Type == LogicAlarm {
 		events = append(events,
 			[3]any{ch, "COUNT", v.count},
@@ -1277,13 +1350,51 @@ func (f *Fake) DetachLogic(ctx context.Context) error {
 // SetLogicValue sets a variable's VALUE as the add-on itself would (a
 // program, the page, a system value's source): read-only variables
 // change too, and the subscriber gets the event. value is a bool, a
-// float64, a list entry (string) or its index, or a string.
+// float64, a list entry (string) or its index, or a string. A system
+// value becomes known, and its VALUE event is followed by VALUE_KNOWN
+// true in the same multicall; the same value again while it is known is
+// no event.
 func (f *Fake) SetLogicValue(key string, value any) error {
 	p, err := f.logicProcess()
 	if err != nil {
 		return err
 	}
 	return p.knobWrite(logicPrefixVar+key, "VALUE", value)
+}
+
+// ForgetLogicValue makes a system value not known, as the add-on does
+// with the sun's position when it has no location: VALUE reads 0,
+// VALUE_KNOWN false, and the subscriber gets VALUE 0 then VALUE_KNOWN
+// false in one multicall; nothing happens when the value is not known
+// already (lite-addon-logic internal/engine/variables.go:394-407 and
+// internal/rpciface/server.go:302-316, :343 at v1.0.0-beta.15). The add-on
+// forgets no other system value (variables.go:421-442), so only
+// LogicSystemSunAzimuth and LogicSystemSunElevation are taken.
+// SetLogicValue makes the value known again.
+func (f *Fake) ForgetLogicValue(key string) error {
+	p, err := f.logicProcess()
+	if err != nil {
+		return err
+	}
+	if key != LogicSystemSunAzimuth && key != LogicSystemSunElevation {
+		return fmt.Errorf("litefake: logic forgets only the sun's position, not %q", key)
+	}
+	p.mu.Lock()
+	v := p.vars[key]
+	if v == nil {
+		p.mu.Unlock()
+		return fmt.Errorf("litefake: logic has no variable %s", key)
+	}
+	if v.unknown {
+		p.mu.Unlock()
+		return nil
+	}
+	v.value, v.unknown = 0.0, true
+	ch := logicPrefixVar + key + ":1"
+	events := [][3]any{{ch, "VALUE", value.Double(0)}, {ch, logicParamKnown, false}}
+	p.mu.Unlock()
+	p.enqueue(func() { p.events(events) })
+	return nil
 }
 
 // SetLogicActive sets a program's ACTIVE as the add-on's page would.
@@ -1307,7 +1418,8 @@ func (f *Fake) SetLogicLastRun(key string, block int) error {
 }
 
 // LogicValue returns a variable's current value in its own form (a list
-// variable's entry, not its index).
+// variable's entry, not its index); nil for a system value that is not
+// known.
 func (f *Fake) LogicValue(key string) (any, error) {
 	p, err := f.logicProcess()
 	if err != nil {
@@ -1318,6 +1430,9 @@ func (f *Fake) LogicValue(key string) (any, error) {
 	v := p.vars[key]
 	if v == nil {
 		return nil, fmt.Errorf("litefake: logic has no variable %s", key)
+	}
+	if v.unknown {
+		return nil, nil
 	}
 	return v.value, nil
 }

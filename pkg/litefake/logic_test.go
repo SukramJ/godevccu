@@ -414,3 +414,165 @@ func TestLogicAnnouncesChangedObjects(t *testing.T) {
 		t.Error("the deleted program's name stays in the metadata")
 	}
 }
+
+// systemValueFixture is a known sun azimuth, a sun elevation and a
+// service-message count without a value (not known), the number of
+// alarm messages without a value (always known), and a plain number.
+func systemValueFixture() *litefake.LogicOptions {
+	return &litefake.LogicOptions{Variables: []litefake.LogicVariable{
+		{Key: litefake.LogicSystemSunAzimuth, Name: "Sonnenazimut", Type: litefake.LogicNumber, Visible: true, Value: 180.0},
+		{Key: litefake.LogicSystemSunElevation, Name: "Sonnenhöhe", Type: litefake.LogicNumber, Visible: true, Value: 30.0},
+		{Key: litefake.LogicSystemServiceMessages, Name: "Servicemeldungen", Type: litefake.LogicNumber, Visible: true},
+		{Key: litefake.LogicSystemAlarmMessages, Name: "Alarmmeldungen", Type: litefake.LogicNumber, Visible: true},
+		{Key: "temp", Name: "Temperatur", Type: litefake.LogicNumber, Visible: true, Value: 20.5},
+	}}
+}
+
+func getLogicValue(t *testing.T, c *rpcXMLClient, addr, name string) any {
+	t.Helper()
+	res, err := c.Call(t.Context(), "getValue", []value.Value{value.String(addr), value.String(name)})
+	if err != nil {
+		t.Fatalf("getValue %s %s: %v", addr, name, err)
+	}
+	return value.Go(res)
+}
+
+// TestLogicSystemValueDescribesValueKnown pins VALUE_KNOWN in the
+// paramset description: on system values only, BOOL, read and event,
+// tab order 1; a system value's VALUE is read-only without ReadOnly.
+func TestLogicSystemValueDescribesValueKnown(t *testing.T) {
+	f := startFake(t, litefake.Options{Logic: systemValueFixture()})
+	c := rpcClient(t, f, litefake.LogicInterface, litefake.DefaultToken)
+	desc := func(addr string) map[string]any {
+		t.Helper()
+		res, err := c.Call(t.Context(), "getParamsetDescription", []value.Value{value.String(addr), value.String("VALUES")})
+		if err != nil {
+			t.Fatalf("getParamsetDescription %s: %v", addr, err)
+		}
+		m, _ := value.Go(res).(map[string]any)
+		return m
+	}
+	sun := desc("var-sun-azimuth:1")
+	known, _ := sun["VALUE_KNOWN"].(map[string]any)
+	want := map[string]any{
+		"ID": "VALUE_KNOWN", "TYPE": "BOOL", "OPERATIONS": 5, "FLAGS": 1, "TAB_ORDER": 1,
+		"MIN": false, "MAX": true, "DEFAULT": false, "UNIT": "",
+	}
+	if len(known) != len(want) {
+		t.Errorf("VALUE_KNOWN description %v, want %v", known, want)
+	}
+	for k, w := range want {
+		if known[k] != w {
+			t.Errorf("VALUE_KNOWN %s = %v, want %v", k, known[k], w)
+		}
+	}
+	if v, _ := sun["VALUE"].(map[string]any); v["OPERATIONS"] != 5 {
+		t.Errorf("system value VALUE operations %v, want 5", v["OPERATIONS"])
+	}
+	if _, has := desc("var-temp:1")["VALUE_KNOWN"]; has {
+		t.Error("a variable that is no system value carries VALUE_KNOWN")
+	}
+
+	_, err := c.Call(t.Context(), "setValue", []value.Value{value.String("var-sun-azimuth:1"), value.String("VALUE_KNOWN"), value.Bool(false)})
+	if fl := asFault(t, err); fl.Code != hmrpc.FaultOperationUnsupported {
+		t.Errorf("VALUE_KNOWN write fault %d, want -6", fl.Code)
+	}
+
+	bad, err := litefake.Start(t.Context(), litefake.Options{Logic: &litefake.LogicOptions{Variables: []litefake.LogicVariable{
+		{Key: litefake.LogicSystemDutyCycle, Type: litefake.LogicBool},
+	}}})
+	if err == nil {
+		_ = bad.Close()
+		t.Error("a system value that is no number was accepted")
+	}
+}
+
+// TestLogicSystemValueReadsValueKnown pins getValue and getParamset:
+// VALUE_KNOWN is whether the value is known, a value that is not known
+// reads 0, the number of alarm messages is known without a value.
+func TestLogicSystemValueReadsValueKnown(t *testing.T) {
+	f := startFake(t, litefake.Options{Logic: systemValueFixture()})
+	c := rpcClient(t, f, litefake.LogicInterface, litefake.DefaultToken)
+	for addr, want := range map[string]bool{"var-sun-azimuth:1": true, "var-service-messages:1": false, "var-alarm-messages:1": true} {
+		if got := getLogicValue(t, c, addr, "VALUE_KNOWN"); got != want {
+			t.Errorf("%s VALUE_KNOWN %v, want %v", addr, got, want)
+		}
+	}
+	if got := getLogicValue(t, c, "var-service-messages:1", "VALUE"); got != 0.0 {
+		t.Errorf("unknown VALUE reads %v, want 0", got)
+	}
+	if got, _ := f.LogicValue(litefake.LogicSystemServiceMessages); got != nil {
+		t.Errorf("LogicValue of an unknown system value %v, want nil", got)
+	}
+	res, err := c.Call(t.Context(), "getParamset", []value.Value{value.String("var-service-messages:1"), value.String("VALUES")})
+	if err != nil {
+		t.Fatalf("getParamset: %v", err)
+	}
+	if m, _ := value.Go(res).(map[string]any); m["VALUE"] != 0.0 || m["VALUE_KNOWN"] != false || len(m) != 2 {
+		t.Errorf("getParamset %v, want VALUE 0 and VALUE_KNOWN false", m)
+	}
+	if err := f.ForgetLogicValue(litefake.LogicSystemServiceMessages); err == nil {
+		t.Error("ForgetLogicValue took a system value the add-on never forgets")
+	}
+}
+
+// TestLogicSystemValueKnownTransition pins the events: VALUE then
+// VALUE_KNOWN in one multicall (one batch) when a system value goes
+// unknown and known again; forgetting an unknown value and setting the
+// same known value again are no events.
+func TestLogicSystemValueKnownTransition(t *testing.T) {
+	f := startFake(t, litefake.Options{Logic: systemValueFixture()})
+	s, resp := openStream(t, f, litefake.DefaultToken, "type=event&interface=Logic", "")
+	if s == nil {
+		t.Fatalf("events: %d", resp.StatusCode)
+	}
+	readHello(t, s)
+	c := rpcClient(t, f, litefake.LogicInterface, litefake.DefaultToken)
+	pair := func(step, wantValue, wantKnown string) uint64 {
+		t.Helper()
+		first := decode[eventPayload](t, s.nextMessage(t, waitFrame).data)
+		second := decode[eventPayload](t, s.nextMessage(t, waitFrame).data)
+		if first.Address != "var-sun-azimuth:1" || first.Key != "VALUE" || string(first.Value) != wantValue {
+			t.Errorf("%s: first event %+v, want VALUE %s", step, first, wantValue)
+		}
+		if second.Address != "var-sun-azimuth:1" || second.Key != "VALUE_KNOWN" || string(second.Value) != wantKnown {
+			t.Errorf("%s: second event %+v, want VALUE_KNOWN %s", step, second, wantKnown)
+		}
+		if first.Batch != second.Batch {
+			t.Errorf("%s: VALUE in batch %d, VALUE_KNOWN in %d, want one multicall", step, first.Batch, second.Batch)
+		}
+		return first.Batch
+	}
+
+	if err := f.ForgetLogicValue(litefake.LogicSystemSunAzimuth); err != nil {
+		t.Fatal(err)
+	}
+	forgot := pair("unknown", "0", "false")
+	if got := getLogicValue(t, c, "var-sun-azimuth:1", "VALUE_KNOWN"); got != false {
+		t.Errorf("VALUE_KNOWN after forgetting %v, want false", got)
+	}
+	if got := getLogicValue(t, c, "var-sun-azimuth:1", "VALUE"); got != 0.0 {
+		t.Errorf("VALUE after forgetting %v, want 0", got)
+	}
+	if err := f.ForgetLogicValue(litefake.LogicSystemSunAzimuth); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.SetLogicValue(litefake.LogicSystemSunAzimuth, 12.5); err != nil {
+		t.Fatal(err)
+	}
+	known := pair("known again", "12.5", "true")
+	if known == forgot {
+		t.Errorf("forgetting and setting share batch %d, want two multicalls", known)
+	}
+	if got := getLogicValue(t, c, "var-sun-azimuth:1", "VALUE_KNOWN"); got != true {
+		t.Errorf("VALUE_KNOWN after setting %v, want true", got)
+	}
+	if err := f.SetLogicValue(litefake.LogicSystemSunAzimuth, 12.5); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SetLogicValue(litefake.LogicSystemSunAzimuth, 13.0); err != nil {
+		t.Fatal(err)
+	}
+	pair("moved", "13", "true")
+}

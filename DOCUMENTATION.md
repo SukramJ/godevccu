@@ -293,7 +293,13 @@ checks (read-only, limits, operable) and become events;
 the add-on itself would, `PutLogicVariable`, `PutLogicProgram` and
 `DeleteLogicObject` announce `newDevices`, `deleteDevices` and
 `updateDevice`, and `LogicRuns` lists the accepted `RUN` / `RUN_THEN`.
-Programs are not evaluated.
+Programs are not evaluated. A variable keyed like one of the add-on's
+system values (`LogicSystemSunAzimuth` and the others) carries
+`VALUE_KNOWN`: each `VALUE` event is followed by `VALUE_KNOWN` in the
+same multicall, a system value without a `Value` starts not known (the
+number of alarm messages is always known), and
+`ForgetLogicValue` puts the sun's position back into the not-known
+state.
 
 The wire contract the package is implemented from is kept verbatim in
 [`pkg/litefake/CONTRACT.md`](pkg/litefake/CONTRACT.md); it is our own
