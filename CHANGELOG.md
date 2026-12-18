@@ -9,6 +9,21 @@ is excluded from the stability promise.
 
 ## [Unreleased]
 
+### Added
+
+- `litefake` models `VALUE_KNOWN` on the Logic add-on's system values,
+  as lite-addon-logic `v1.0.0-beta.15` does: a variable keyed
+  `alarm-messages`, `service-messages`, `duty-cycle`, `sun-azimuth` or
+  `sun-elevation` must be a number, is read-only and carries
+  `VALUE_KNOWN` (`BOOL`, read and event) in its paramset description;
+  each of its `VALUE` events is followed by `VALUE_KNOWN` in the same
+  `system.multicall`, `getValue` answers whether it is known, and a
+  known value set again unchanged is no event. Without a `Value` it
+  starts not known (reads 0), except the number of alarm messages.
+  `Fake.ForgetLogicValue` makes the sun's position not known again
+  (`VALUE` 0, `VALUE_KNOWN` false); `Fake.LogicValue` answers nil for a
+  value that is not known. The `LogicSystem*` constants name the keys.
+
 ## [0.17.0] - 2026-12-14
 
 ### Added
