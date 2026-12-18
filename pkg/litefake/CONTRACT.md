@@ -441,10 +441,11 @@ named with the occulited commit that introduced it:
   with a second datapoint `VALUE_KNOWN` — `BOOL`, operations read and event (5), `FLAGS` 1,
   `TAB_ORDER` 1, `MIN` false, `MAX` true, `DEFAULT` false, `UNIT` "" (`internal/rpciface/devices.go:204-233`,
   `:129-136`). Every `VALUE` event of a system value is followed by its `VALUE_KNOWN` in the same
-  `system.multicall` (`server.go:302-316`); `getValue` `VALUE_KNOWN` is whether the value is known
+  `system.multicall` (`server.go:302-316`, `:343`); `getValue` `VALUE_KNOWN` is whether the value is known
   (`server.go:915-916`), and a value that is not known reads 0. A known value told again unchanged is
   no event (`internal/engine/variables.go:384-392`); a value that goes unknown is `VALUE` 0 then
   `VALUE_KNOWN` false (`:394-407`). The number of alarm messages is always known, the others start
-  unknown until fed (`:455-464`), and only the sun's position goes back to unknown (`:421-442`).
-  litefake: a system value without a `Value` starts unknown, `SetLogicValue` makes it known,
+  unknown until fed (`internal/engine/engine.go:281`; fed at `variables.go:411-419`, `:425-442`), and
+  while the add-on runs only the sun's position goes back to unknown (`variables.go:421-442`).
+  litefake: a system value without a `Value` starts unknown (not the number of alarm messages), `SetLogicValue` makes it known,
   `ForgetLogicValue` makes the sun's position unknown.

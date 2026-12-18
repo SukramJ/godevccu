@@ -1367,7 +1367,7 @@ func (f *Fake) SetLogicValue(key string, value any) error {
 // VALUE_KNOWN false, and the subscriber gets VALUE 0 then VALUE_KNOWN
 // false in one multicall; nothing happens when the value is not known
 // already (lite-addon-logic internal/engine/variables.go:394-407 and
-// internal/rpciface/server.go:302-316 at v1.0.0-beta.15). The add-on
+// internal/rpciface/server.go:302-316, :343 at v1.0.0-beta.15). The add-on
 // forgets no other system value (variables.go:421-442), so only
 // LogicSystemSunAzimuth and LogicSystemSunElevation are taken.
 // SetLogicValue makes the value known again.

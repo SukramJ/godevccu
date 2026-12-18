@@ -296,7 +296,8 @@ the add-on itself would, `PutLogicVariable`, `PutLogicProgram` and
 Programs are not evaluated. A variable keyed like one of the add-on's
 system values (`LogicSystemSunAzimuth` and the others) carries
 `VALUE_KNOWN`: each `VALUE` event is followed by `VALUE_KNOWN` in the
-same multicall, a system value without a `Value` starts not known, and
+same multicall, a system value without a `Value` starts not known (the
+number of alarm messages is always known), and
 `ForgetLogicValue` puts the sun's position back into the not-known
 state.
 
