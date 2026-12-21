@@ -5,7 +5,7 @@ This product is a Go port of pydevccu
 (https://github.com/sukramj/pydevccu), licensed under the MIT License:
 
     Copyright (c) Daniel Perna <danielperna84@gmail.com>
-    Copyright (c) SukramJ <sukramj@icloud.com>
+    Copyright (c) SukramJ <me@sukramj.dev>
 
 Portions of this software — in particular the design, behaviour and the
 embedded device and paramset descriptions under
