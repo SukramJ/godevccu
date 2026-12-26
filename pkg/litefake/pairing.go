@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -172,18 +173,18 @@ func PairingScopes(a PairingAccess) ([]string, error) {
 	return out, nil
 }
 
-// PairingCode computes the six-digit code from the box nonce, the
-// client nonce and the certificate fingerprint bytes the client saw
-// (empty over plain HTTP): the first four bytes of
-// SHA-256(nonce ‖ client_nonce ‖ fingerprint) as a big-endian uint32,
-// modulo one million, zero-padded to six digits.
+// PairingCode returns the six-digit code that lets a person check that
+// the app and the box are talking to each other. Each side works it out
+// from what it knows: nonce is the box's, clientNonce the app's, and
+// fingerprint that of the certificate the app was shown, empty over
+// plain HTTP. A different certificate in between almost always shows up
+// as a different code.
+//
+// The code is the leading big-endian uint32 of the SHA-256 over the
+// three inputs in that order, modulo one million and zero-padded.
 func PairingCode(nonce, clientNonce, fingerprint []byte) string {
-	h := sha256.New()
-	h.Write(nonce)
-	h.Write(clientNonce)
-	h.Write(fingerprint)
-	sum := h.Sum(nil)
-	return fmt.Sprintf("%06d", binary.BigEndian.Uint32(sum[:4])%1_000_000)
+	digest := sha256.Sum256(slices.Concat(nonce, clientNonce, fingerprint))
+	return fmt.Sprintf("%06d", binary.BigEndian.Uint32(digest[:])%1_000_000)
 }
 
 func randomHex(n int) string {

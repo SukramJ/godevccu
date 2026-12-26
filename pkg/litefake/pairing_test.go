@@ -5,10 +5,8 @@ package litefake_test
 
 import (
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"net/http"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,19 +20,6 @@ var clientNonce = []byte("0123456789abcdef")
 func commitOf(nonce []byte) string {
 	sum := sha256.Sum256(nonce)
 	return hex.EncodeToString(sum[:])
-}
-
-// codeFromFormula computes the pairing code straight from the formula
-// text, independently of the fake: the first four bytes of
-// SHA-256(nonce ‖ client_nonce ‖ fingerprint), big-endian, mod 10^6,
-// six digits.
-func codeFromFormula(nonceHex string, client, fingerprint []byte) string {
-	nonce, _ := hex.DecodeString(nonceHex)
-	buf := append(append(append([]byte{}, nonce...), client...), fingerprint...)
-	sum := sha256.Sum256(buf)
-	n := binary.BigEndian.Uint32(sum[:4]) % 1000000
-	s := strconv.FormatUint(uint64(n), 10)
-	return strings.Repeat("0", 6-len(s)) + s
 }
 
 type pairingStarted struct {
@@ -78,6 +63,48 @@ func fastPairing() litefake.Options {
 	return litefake.Options{PairingPollInterval: 50 * time.Millisecond}
 }
 
+// TestPairingCodeKnownValues pins the code against known values: the
+// order of the inputs, their plain concatenation and the zero padding.
+func TestPairingCodeKnownValues(t *testing.T) {
+	for _, tc := range []struct {
+		name                            string
+		nonce, clientNonce, fingerprint string // hex
+		want                            string
+	}{
+		{name: "no input", want: "012610"},
+		{name: "leading zero", nonce: "36", clientNonce: "63", want: "050865"},
+		{name: "two short nonces", nonce: "61", clientNonce: "62", want: "395772"},
+		{name: "same bytes in one nonce", nonce: "6162", want: "395772"},
+		{
+			name:        "with fingerprint",
+			nonce:       strings.Repeat("01", 16),
+			clientNonce: strings.Repeat("02", 16),
+			fingerprint: strings.Repeat("03", 32),
+			want:        "345906",
+		},
+		{
+			name:        "plain HTTP",
+			nonce:       strings.Repeat("ff", 16),
+			clientNonce: strings.Repeat("00", 16),
+			want:        "395502",
+		},
+		{
+			name:        "nonce and fingerprint swapped",
+			nonce:       strings.Repeat("03", 32),
+			clientNonce: strings.Repeat("02", 16),
+			fingerprint: strings.Repeat("01", 16),
+			want:        "471551",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := litefake.PairingCode(mustHex(t, tc.nonce), mustHex(t, tc.clientNonce), mustHex(t, tc.fingerprint))
+			if got != tc.want {
+				t.Errorf("PairingCode = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestPairingApproveHandsOutTokenOnce pins the happy path: 202 with the
 // secrets, the reveal, the code both sides compute, the approved poll
 // carrying the token once, the token's scopes, then 404 not_found.
@@ -92,13 +119,10 @@ func TestPairingApproveHandsOutTokenOnce(t *testing.T) {
 		resp.Header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("first poll: %d %s", resp.StatusCode, raw)
 	}
-	want := codeFromFormula(p.Nonce, clientNonce, nil)
+	want := litefake.PairingCode(mustHex(t, p.Nonce), clientNonce, nil)
 	pending := f.Pairings()
 	if len(pending) != 1 || pending[0].Code != want || !pending[0].Revealed {
 		t.Fatalf("admin view %+v, want code %s", pending, want)
-	}
-	if got := litefake.PairingCode(mustHex(t, p.Nonce), clientNonce, nil); got != want {
-		t.Errorf("PairingCode %s, formula %s", got, want)
 	}
 
 	name, err := f.ApprovePairing(p.ID, want)
@@ -144,9 +168,10 @@ func TestPairingLongPollWakesOnApproval(t *testing.T) {
 	f := startFake(t, fastPairing())
 	p := requestPairing(t, f, "loom")
 	poll(t, f, p, "client_nonce="+hex.EncodeToString(clientNonce))
+	code := litefake.PairingCode(mustHex(t, p.Nonce), clientNonce, nil)
 	go func() {
 		time.Sleep(200 * time.Millisecond)
-		_, _ = f.ApprovePairing(p.ID, codeFromFormula(p.Nonce, clientNonce, nil))
+		_, _ = f.ApprovePairing(p.ID, code)
 	}()
 	start := time.Now()
 	_, raw := poll(t, f, p, "wait=10")
@@ -165,7 +190,7 @@ func TestPairingWrongCodeRejectsAndMutes(t *testing.T) {
 	}
 	poll(t, f, p, "client_nonce="+hex.EncodeToString(clientNonce))
 	wrong := "000000"
-	if codeFromFormula(p.Nonce, clientNonce, nil) == wrong {
+	if litefake.PairingCode(mustHex(t, p.Nonce), clientNonce, nil) == wrong {
 		wrong = "000001"
 	}
 	if _, err := f.ApprovePairing(p.ID, wrong); err == nil || !strings.Contains(err.Error(), "wrong-code") {
