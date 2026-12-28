@@ -24,6 +24,10 @@ is excluded from the stability promise.
   (`VALUE` 0, `VALUE_KNOWN` false); `Fake.LogicValue` answers nil for a
   value that is not known. The `LogicSystem*` constants name the keys.
 
+### Changed
+
+- `sukramj.dev/go-hmrpc` v0.2.12 → v0.2.15.
+
 ## [0.17.0] - 2026-12-14
 
 ### Added
