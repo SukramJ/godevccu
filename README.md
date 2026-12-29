@@ -126,7 +126,7 @@ go test -race -cover ./...             # with race detector and coverage
 go test ./internal/virtualccu/...      # end-to-end tests
 ```
 
-The CI workflow (`.github/workflows/ci.yml`) runs lint, vet, test and build on Linux, macOS and Windows.
+The CI workflow (`.github/workflows/ci.yml`) runs lint, vet and build on Linux and the tests on Linux and Windows; `macos.yml` runs the tests on macOS once a week.
 
 ## Development
 
