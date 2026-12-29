@@ -1,0 +1,35 @@
+# The tests on macOS, once a week. A release has a macOS binary, but the
+# hosted macOS runners are often not available, so they do not gate a pull
+# request: ci.yml only checks that the module compiles for macOS.
+name: macos
+
+on:
+  schedule:
+    - cron: "39 9 * * 6" # weekly, Saturday
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CGO_ENABLED: "0"
+  GO_VERSION: "1.27.5"
+
+jobs:
+  test:
+    name: test (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+      - name: go test
+        # -race needs the CGo race runtime, so override the global
+        # CGO_ENABLED=0 for this step only. Production builds remain
+        # CGo-free.
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race ./...
