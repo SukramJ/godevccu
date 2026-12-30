@@ -9,6 +9,8 @@ is excluded from the stability promise.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-30
+
 ### Added
 
 - `litefake` models `VALUE_KNOWN` on the Logic add-on's system values,
@@ -26,7 +28,9 @@ is excluded from the stability promise.
 
 ### Changed
 
-- `sukramj.dev/go-hmrpc` v0.2.12 → v0.2.15.
+- `sukramj.dev/go-hmrpc` v0.2.12 → v0.3.0. The XML-RPC server answers a request that
+  carries an `Origin` or a `Sec-Fetch-Site` header with HTTP 403, a request
+  that does not decode with HTTP 400, and an answer above 10 MiB with a fault.
 
 ## [0.17.0] - 2026-12-14
 
