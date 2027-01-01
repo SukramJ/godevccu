@@ -9,8 +9,11 @@ is excluded from the stability promise.
 
 ## [Unreleased]
 
+## [0.19.0] - 2027-01-01
+
 ### Changed
 
+- `sukramj.dev/go-hmrpc` v0.3.0 → v0.5.0.
 - **A state file that is damaged, empty or not readable ends `Start`**
   with an error that names it; it was taken for "nothing kept" and then
   overwritten at the stop. Remove the file to start afresh. `Stop`
