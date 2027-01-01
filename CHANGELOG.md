@@ -9,6 +9,41 @@ is excluded from the stability promise.
 
 ## [Unreleased]
 
+### Changed
+
+- **A state file that is damaged, empty or not readable ends `Start`**
+  with an error that names it; it was taken for "nothing kept" and then
+  overwritten at the stop. Remove the file to start afresh. `Stop`
+  returns an error when a file cannot be saved.
+- With `Persistence` and `InterfacePorts` every interface keeps its
+  state in a file of its own (`paramsets_db-HmIP-RF.json`). They shared
+  one, and the shared endpoint replaced the interfaces' values and
+  clients at every stop. The values of the common file are taken over
+  once.
+- `Stop` gives the calls in work 5 s in all, not per server, and closes
+  what is open after that. The state is saved before that wait too.
+- The command removes the `-ports-json` file of an earlier run before it
+  starts, and a second SIGINT or SIGTERM ends it at once.
+- `litefake.Fake.Calls` keeps the newest 10,000 requests.
+
+### Fixed
+
+- State files are replaced, not written in place: a full disk or a kill
+  leaves the former state.
+- A `Start` that fails gives back the ports of every server it had
+  started.
+- `SetReady(true)` reaches the interface listeners; with `StartNotReady`
+  they answered 503 for good.
+- `Stop` no longer waits for an `OnSetValue` hook that asks for `RPC()`,
+  nor for a call an injected fault holds over TLS or a waiting
+  `ValueChange.poll` over HTTPS. `Fake.Close` does not wait for a held
+  call either.
+- An interface whose ports cannot all be bound again stays stopped, and
+  resumes once they are free; it came back half.
+- With `BatchEvents` no events go to a client that was replaced, and no
+  delivery starts after the stop.
+- Expired JSON-RPC sessions are dropped at the next login.
+
 ## [0.18.0] - 2026-12-30
 
 ### Added

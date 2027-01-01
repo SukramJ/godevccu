@@ -116,15 +116,16 @@ func (s *Server) TLSLocalAddr() net.Addr {
 
 // StopTLS shuts the HTTPS listener down. Safe to call when none runs.
 func (s *Server) StopTLS() error {
+	ctx, cancel := context.WithTimeout(context.Background(), stopLimit)
+	defer cancel()
+	return s.stopTLS(ctx)
+}
+
+func (s *Server) stopTLS(ctx context.Context) error {
 	s.mu.Lock()
 	srv := s.tls.srv
 	s.tls.srv = nil
 	s.tls.listener = nil
 	s.mu.Unlock()
-	if srv == nil {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	return srv.Shutdown(ctx)
+	return shutdown(ctx, srv)
 }

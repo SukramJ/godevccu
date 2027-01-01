@@ -160,9 +160,14 @@ func (r *RPCFunctions) EnableBatchEvents() {
 }
 
 // dispatcherFor returns the dispatcher of a registered remote, starting
-// one on first use. key is the registration's key. The caller must hold
-// the lock.
+// one on first use. key is the registration's key. It is nil when the
+// server has stopped or client is no longer the one registered under key:
+// nobody would stop that dispatcher, or it would serve the replaced client.
+// The caller must hold the lock.
 func (r *RPCFunctions) dispatcherFor(key string, client remoteCaller) *dispatcher {
+	if reg, ok := r.remotes[key]; !ok || reg.client != client || r.dispatchers == nil {
+		return nil
+	}
 	if d, ok := r.dispatchers[key]; ok {
 		return d
 	}
@@ -192,11 +197,12 @@ func (r *RPCFunctions) dropDispatcherLocked(key string) {
 	}
 }
 
-// stopDispatchers shuts every delivery goroutine down.
+// stopDispatchers shuts every delivery goroutine down; none starts until the
+// server starts again.
 func (r *RPCFunctions) stopDispatchers() {
 	r.mu.Lock()
 	dispatchers := r.dispatchers
-	r.dispatchers = make(map[string]*dispatcher)
+	r.dispatchers = nil
 	r.mu.Unlock()
 	for _, d := range dispatchers {
 		d.stop()

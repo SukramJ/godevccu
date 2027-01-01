@@ -109,6 +109,9 @@ func (m *Manager) Login(username, password string) string {
 	if username != m.username || password != m.password {
 		return ""
 	}
+	// Sessions left behind without a logout end here; nothing else asks for
+	// them again.
+	m.cleanupLocked()
 	id := mintID()
 	now := time.Now()
 	m.sessions[id] = &Session{
@@ -196,6 +199,10 @@ func (m *Manager) Get(id string) (*Session, bool) {
 func (m *Manager) CleanupExpired() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.cleanupLocked()
+}
+
+func (m *Manager) cleanupLocked() int {
 	n := 0
 	for id, s := range m.sessions {
 		if s.IsExpired(m.timeout) {

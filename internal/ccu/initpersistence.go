@@ -5,7 +5,7 @@ package ccu
 
 import (
 	"encoding/json"
-	"os"
+	"fmt"
 	"strings"
 )
 
@@ -25,17 +25,17 @@ import (
 const initRegistrationsSuffix = ".init.json"
 
 // EnableInitPersistence makes init registrations survive a restart.
-// Requires persistence to be configured; without it this is a no-op.
-func (r *RPCFunctions) EnableInitPersistence() {
+// Requires persistence to be configured; without it this is a no-op. A
+// file of an earlier run that cannot be read is an error.
+func (r *RPCFunctions) EnableInitPersistence() error {
 	r.mu.Lock()
 	enabled := r.persistence
 	r.persistInit = enabled
-	path := r.persistencePath + initRegistrationsSuffix
 	r.mu.Unlock()
 	if !enabled {
-		return
+		return nil
 	}
-	r.restoreRegistrations(path)
+	return r.restoreRegistrations(r.registrationsPath())
 }
 
 // registrationsPath is where the registrations are stored.
@@ -72,7 +72,7 @@ func (r *RPCFunctions) saveRegistrations() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o600)
+	return writeStateFile(path, data, 0o600)
 }
 
 // restoreRegistrations re-registers the clients recorded by an earlier
@@ -80,20 +80,18 @@ func (r *RPCFunctions) saveRegistrations() error {
 // normal transport-error handling on the first event. Both the list
 // written now and the (interfaceID → URL) map of earlier releases are
 // read.
-func (r *RPCFunctions) restoreRegistrations(path string) {
-	raw, err := os.ReadFile(path) //nolint:gosec // path is caller-configured
-	if err != nil {
-		return
-	}
+func (r *RPCFunctions) restoreRegistrations(path string) error {
 	var registrations []storedRegistration
-	if err := json.Unmarshal(raw, &registrations); err != nil {
-		var legacy map[string]string
-		if err := json.Unmarshal(raw, &legacy); err != nil {
-			return
-		}
-		for interfaceID, url := range legacy {
-			registrations = append(registrations, storedRegistration{InterfaceID: interfaceID, URL: url})
-		}
+	var earlier map[string]string
+	found, err := readStateFile(path, &registrations, &earlier)
+	if err != nil || !found {
+		return err
+	}
+	if registrations == nil && earlier == nil {
+		return fmt.Errorf("ccu: %s is damaged; repair or remove it: no list of clients", path)
+	}
+	for interfaceID, url := range earlier {
+		registrations = append(registrations, storedRegistration{InterfaceID: interfaceID, URL: url})
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -110,4 +108,5 @@ func (r *RPCFunctions) restoreRegistrations(path string) {
 		}
 		r.remotes[key] = registration{interfaceID: stored.InterfaceID, client: r.newRemote(stored.URL)}
 	}
+	return nil
 }

@@ -6,6 +6,7 @@ package ccu
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 )
 
@@ -94,28 +95,15 @@ func (s *Server) Resume(forgetClients bool) error {
 		s.mu.Unlock()
 		return nil
 	}
-	if err := rebind(func() error { return s.listenLocked(s.resumeAddr) }); err != nil {
+	if err := s.resumeLocked(); err != nil {
+		// Whole or not at all: what came back is closed again, the addresses
+		// stay, and the next Resume finds everything as this one did.
+		s.closeListenersLocked()
 		s.mu.Unlock()
 		return fmt.Errorf("ccu: resume: %w", err)
 	}
-	if s.tls.addr != "" {
-		if err := rebind(func() error { return s.startTLSLocked(s.tls.addr, s.tls.certPEM, s.tls.keyPEM) }); err != nil {
-			s.mu.Unlock()
-			return fmt.Errorf("ccu: resume tls: %w", err)
-		}
-	}
 	s.suspended = false
 	s.mu.Unlock()
-
-	s.binrpc.mu.Lock()
-	binAddr := s.binrpc.resumeAddr
-	s.binrpc.resumeAddr = ""
-	s.binrpc.mu.Unlock()
-	if binAddr != "" {
-		if err := rebind(func() error { return s.StartBINRPC(binAddr) }); err != nil {
-			return fmt.Errorf("ccu: resume: %w", err)
-		}
-	}
 
 	if forgetClients {
 		s.rpc.ForgetClients()
@@ -123,6 +111,44 @@ func (s *Server) Resume(forgetClients bool) error {
 		s.rpc.ReannounceClients()
 	}
 	return nil
+}
+
+// resumeLocked binds every listener of a suspended server again. The caller
+// holds the lock.
+func (s *Server) resumeLocked() error {
+	if err := rebind(func() error { return s.listenLocked(s.resumeAddr) }); err != nil {
+		return err
+	}
+	if s.tls.addr != "" {
+		if err := rebind(func() error { return s.startTLSLocked(s.tls.addr, s.tls.certPEM, s.tls.keyPEM) }); err != nil {
+			return err
+		}
+	}
+	s.binrpc.mu.Lock()
+	binAddr := s.binrpc.resumeAddr
+	s.binrpc.mu.Unlock()
+	if binAddr == "" {
+		return nil
+	}
+	if err := rebind(func() error { return s.StartBINRPC(binAddr) }); err != nil {
+		return err
+	}
+	s.binrpc.mu.Lock()
+	s.binrpc.resumeAddr = ""
+	s.binrpc.mu.Unlock()
+	return nil
+}
+
+// closeListenersLocked closes the HTTP listeners and their connections. The
+// caller holds the lock.
+func (s *Server) closeListenersLocked() {
+	for _, srv := range []*http.Server{s.httpSrv, s.tls.srv} {
+		if srv != nil {
+			_ = srv.Close()
+		}
+	}
+	s.httpSrv, s.listener = nil, nil
+	s.tls.srv, s.tls.listener = nil, nil
 }
 
 // Suspended reports whether the interface process is stopped.

@@ -284,12 +284,25 @@ func (v *VirtualCCU) IsRunning() bool {
 
 // Start launches the XML-RPC server (always) and the JSON-RPC server
 // (in CCU/OpenCCU mode).
+//
+// A start that fails gives every port back.
 func (v *VirtualCCU) Start() error {
 	v.mu.Lock()
-	defer v.mu.Unlock()
 	if v.running {
+		v.mu.Unlock()
 		return errors.New("virtualccu: already running")
 	}
+	err := v.startLocked()
+	var stop []func() error
+	if err != nil {
+		stop = v.takeServersLocked()
+	}
+	v.mu.Unlock()
+	_ = stopAll(stop)
+	return err
+}
+
+func (v *VirtualCCU) startLocked() error {
 	version := ""
 	if v.cfg.Mode != hmconst.BackendModeHomegear {
 		version = hmconst.CCUFirmwareVersion
@@ -306,11 +319,10 @@ func (v *VirtualCCU) Start() error {
 	// family gets its own instance and the shared endpoint below only
 	// backs the JSON-RPC handlers.
 	if len(v.cfg.InterfacePorts) > 0 {
-		instances, err := v.startInterfaces(version)
-		if err != nil {
+		var err error
+		if v.interfaces, err = v.startInterfaces(version); err != nil {
 			return err
 		}
-		v.interfaces = instances
 	}
 
 	rpcFns, err := ccu.NewRPCFunctions(ccu.Options{
@@ -324,7 +336,9 @@ func (v *VirtualCCU) Start() error {
 	if err != nil {
 		return err
 	}
-	v.applyRealism(rpcFns)
+	if err := v.applyRealism(rpcFns); err != nil {
+		return err
+	}
 	v.xmlrpc = ccu.NewServer(ccu.ServerConfig{
 		Address:     net.JoinHostPort(v.cfg.Host, strconv.Itoa(v.cfg.XMLRPCPort)),
 		Logger:      v.logger,
@@ -349,13 +363,11 @@ func (v *VirtualCCU) Start() error {
 	if v.cfg.TLS.Enabled && len(v.interfaces) == 0 {
 		addr := net.JoinHostPort(v.cfg.Host, strconv.Itoa(tlsBindPort(v.cfg.TLS, v.cfg.XMLRPCPort)))
 		if err := v.xmlrpc.StartTLS(addr, v.tlsCert, v.tlsKey); err != nil {
-			_ = v.xmlrpc.Stop()
 			return err
 		}
 	}
 
 	if err := v.startRegaScript(); err != nil {
-		_ = v.xmlrpc.Stop()
 		return err
 	}
 
@@ -365,7 +377,6 @@ func (v *VirtualCCU) Start() error {
 	if v.cfg.BINRPCPort != 0 {
 		bindPort := max(v.cfg.BINRPCPort, 0)
 		if err := v.xmlrpc.StartBINRPC(net.JoinHostPort(v.cfg.Host, strconv.Itoa(bindPort))); err != nil {
-			_ = v.xmlrpc.Stop()
 			return fmt.Errorf("virtualccu: bin-rpc start: %w", err)
 		}
 		if addr, ok := v.xmlrpc.BINRPCLocalAddr().(*net.TCPAddr); ok && addr != nil {
@@ -406,10 +417,6 @@ func (v *VirtualCCU) Start() error {
 			v.state.SetBackupCompletionDelay(backupCompletionDelay)
 		}
 		if err := v.jsonrpc.Start(); err != nil {
-			v.stopInterfaces()
-			_ = v.xmlrpc.StopBINRPC()
-			_ = v.xmlrpc.StopTLS()
-			_ = v.xmlrpc.Stop()
 			return fmt.Errorf("virtualccu: json-rpc start: %w", err)
 		}
 		if addr, ok := v.jsonrpc.LocalAddr().(*net.TCPAddr); ok && addr != nil {
@@ -418,11 +425,6 @@ func (v *VirtualCCU) Start() error {
 		if v.cfg.TLS.Enabled {
 			tlsAddr := net.JoinHostPort(v.cfg.Host, strconv.Itoa(bindablePort(v.cfg.TLS.jsonRPCPort())))
 			if err := v.jsonrpc.StartTLS(tlsAddr, v.tlsCert, v.tlsKey); err != nil {
-				v.stopInterfaces()
-				_ = v.jsonrpc.Stop()
-				_ = v.xmlrpc.StopBINRPC()
-				_ = v.xmlrpc.StopTLS()
-				_ = v.xmlrpc.Stop()
 				return err
 			}
 			if v.cfg.TLS.Redirect {
@@ -452,13 +454,18 @@ func (v *VirtualCCU) Start() error {
 func (v *VirtualCCU) SetReady(ready bool) {
 	v.mu.Lock()
 	jsonSrv := v.jsonrpc
-	xmlSrv := v.xmlrpc
+	xmlSrvs := []*ccu.Server{v.xmlrpc}
+	for _, instance := range v.interfaces {
+		xmlSrvs = append(xmlSrvs, instance.server)
+	}
 	v.mu.Unlock()
 	if jsonSrv != nil {
 		jsonSrv.SetReady(ready)
 	}
-	if xmlSrv != nil {
-		xmlSrv.SetReady(ready)
+	for _, srv := range xmlSrvs {
+		if srv != nil {
+			srv.SetReady(ready)
+		}
 	}
 }
 
@@ -471,7 +478,9 @@ func (v *VirtualCCU) Ready() bool {
 	return srv == nil || srv.Ready()
 }
 
-// Stop shuts both servers down.
+// Stop shuts every server down. The calls in work get 5 s in all. What
+// [Config.Persistence] keeps is saved; a failed save is an error that names the
+// file.
 func (v *VirtualCCU) Stop() error {
 	v.mu.Lock()
 	if !v.running {
@@ -479,42 +488,44 @@ func (v *VirtualCCU) Stop() error {
 		return nil
 	}
 	v.running = false
-	xmlSrv := v.xmlrpc
-	jsonSrv := v.jsonrpc
-	discovery := v.ssdp
-	_ = v.stopRegaScript()
-	v.xmlrpc = nil
-	v.jsonrpc = nil
-	v.ssdp = nil
-	v.stopInterfaces()
+	stop := v.takeServersLocked()
 	v.mu.Unlock()
+	return stopAll(stop)
+}
 
-	var firstErr error
-	if discovery != nil {
-		if err := discovery.Stop(); err != nil {
-			firstErr = err
-		}
+// takeServersLocked forgets every server and returns how to stop it. They are
+// stopped without the lock: a call in work can need it (an OnSetValue hook that
+// asks for RPC).
+func (v *VirtualCCU) takeServersLocked() []func() error {
+	var stop []func() error
+	if v.ssdp != nil {
+		stop = append(stop, v.ssdp.Stop)
 	}
-	if jsonSrv != nil {
-		if err := jsonSrv.StopTLS(); err != nil && firstErr == nil {
-			firstErr = err
-		}
-		if err := jsonSrv.Stop(); err != nil && firstErr == nil {
-			firstErr = err
-		}
+	if v.regaScript != nil {
+		stop = append(stop, v.regaScript.stop)
 	}
-	if xmlSrv != nil {
-		if err := xmlSrv.StopBINRPC(); err != nil && firstErr == nil {
-			firstErr = err
-		}
-		if err := xmlSrv.StopTLS(); err != nil && firstErr == nil {
-			firstErr = err
-		}
-		if err := xmlSrv.Stop(); err != nil && firstErr == nil {
-			firstErr = err
-		}
+	if v.jsonrpc != nil {
+		stop = append(stop, v.jsonrpc.Stop)
 	}
-	return firstErr
+	if v.xmlrpc != nil {
+		stop = append(stop, v.xmlrpc.Stop)
+	}
+	for _, instance := range v.interfaces {
+		stop = append(stop, instance.server.Stop)
+	}
+	v.ssdp, v.regaScript, v.jsonrpc, v.xmlrpc, v.interfaces = nil, nil, nil, nil, nil
+	return stop
+}
+
+// stopAll runs every function at once and joins their errors.
+func stopAll(stop []func() error) error {
+	errs := make([]error, len(stop))
+	var wg sync.WaitGroup
+	for i, f := range stop {
+		wg.Go(func() { errs[i] = f() })
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 // InterfaceAddr returns the bound address of a per-protocol listener,

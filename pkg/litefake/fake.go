@@ -288,6 +288,7 @@ func Start(ctx context.Context, opts Options) (*Fake, error) {
 	if opts.ListenAddr != "" {
 		ln, err := net.Listen("tcp", opts.ListenAddr)
 		if err != nil {
+			_ = srv.Listener.Close()
 			_ = f.Close()
 			return nil, fmt.Errorf("litefake: listen on %s: %w", opts.ListenAddr, err)
 		}
@@ -398,6 +399,8 @@ func (f *Fake) Close() error {
 		f.ring.dropStreams()
 		f.meta.dropStreams()
 		if f.srv != nil {
+			// A call an injected fault holds would hold the close as well.
+			_ = f.v.ClearFaults("*")
 			f.srv.Close()
 		}
 		err = f.v.Stop()
@@ -439,7 +442,10 @@ func (f *Fake) BootID() string {
 	return boot
 }
 
-// Calls returns a copy of the API requests received so far.
+// maxCalls bounds the log of requests; the oldest go first.
+const maxCalls = 10_000
+
+// Calls returns a copy of the API requests received so far, the newest 10,000.
 func (f *Fake) Calls() []Call {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -622,6 +628,9 @@ func (f *Fake) record(next http.Handler) http.Handler {
 			RPCMethods: rec.rpcMethods,
 			Body:       body.bytes(),
 		})
+		if over := len(f.calls) - maxCalls; over > 0 {
+			f.calls = append(f.calls[:0:0], f.calls[over:]...)
+		}
 		f.mu.Unlock()
 	})
 }

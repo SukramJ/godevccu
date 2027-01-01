@@ -161,7 +161,10 @@ func (s *Server) Start() error {
 	return nil
 }
 
-// Stop tears the server down.
+// stopLimit bounds the wait for the requests in work when the server stops.
+const stopLimit = 5 * time.Second
+
+// Stop tears the server down, its TLS listener included.
 func (s *Server) Stop() error {
 	s.mu.Lock()
 	if !s.running {
@@ -178,9 +181,27 @@ func (s *Server) Stop() error {
 	if s.handlers != nil && s.handlers.ValueChange != nil {
 		s.handlers.ValueChange.Close()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), stopLimit)
 	defer cancel()
-	return srv.Shutdown(ctx)
+	var plainErr, tlsErr error
+	var wg sync.WaitGroup
+	wg.Go(func() { plainErr = shutdown(ctx, srv) })
+	wg.Go(func() { tlsErr = s.stopTLS(ctx) })
+	wg.Wait()
+	return errors.Join(plainErr, tlsErr)
+}
+
+// shutdown closes srv: gracefully until ctx ends, then with the connections
+// still open.
+func shutdown(ctx context.Context, srv *http.Server) error {
+	if srv == nil {
+		return nil
+	}
+	err := srv.Shutdown(ctx)
+	if err != nil {
+		_ = srv.Close()
+	}
+	return err
 }
 
 // ─────────────────────────────────────────────────────────────────

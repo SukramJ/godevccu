@@ -14,6 +14,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -111,6 +112,14 @@ func run() error {
 		cfg.InterfacePorts = ifacePorts
 	}
 
+	// Registered before the start, so that a signal during it ends in a stop
+	// that saves.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	if err = clearPorts(*portsJSON); err != nil {
+		return err
+	}
+
 	v, err := godevccu.New(cfg)
 	if err != nil {
 		return err
@@ -149,14 +158,12 @@ func run() error {
 		}
 	}
 
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig
+	// A second signal ends the process at once.
+	signal.Stop(sig)
 	logger.Info("godevccu shutting down")
 	if control != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = control.Shutdown(ctx)
-		cancel()
+		defer func() { _ = control.Close() }()
 	}
 	return v.Stop()
 }
@@ -186,6 +193,18 @@ func parseInterfaces(s string) (map[string]int, error) {
 		out[strings.TrimSpace(name)] = ephemeral(port)
 	}
 	return out, nil
+}
+
+// clearPorts removes the ports file of an earlier run: whoever waits for the
+// file would read its ports before the servers of this run listen.
+func clearPorts(target string) error {
+	if target == "" || target == "-" {
+		return nil
+	}
+	if err := os.Remove(target); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("ports-json: %w", err)
+	}
+	return nil
 }
 
 // writePorts writes the bound ports as JSON: one line to stdout for
