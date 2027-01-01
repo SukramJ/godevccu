@@ -82,3 +82,16 @@ func TestCleanupExpired(t *testing.T) {
 		t.Fatalf("CleanupExpired = %d, want 2", got)
 	}
 }
+
+// A login drops the sessions others left behind.
+func TestLoginDropsExpiredSessions(t *testing.T) {
+	m := session.New("Admin", "secret", 20*time.Millisecond, true)
+	for range 3 {
+		m.Login("Admin", "secret")
+	}
+	time.Sleep(100 * time.Millisecond)
+	m.Login("Admin", "secret")
+	if n := m.InvalidateAll(); n != 1 {
+		t.Errorf("%d sessions kept, want the new one", n)
+	}
+}

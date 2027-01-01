@@ -157,7 +157,12 @@ func (s *Server) Start() error {
 	return nil
 }
 
-// Stop tears the server down. It is safe to call multiple times.
+// stopLimit bounds the wait for the calls in work when a server stops.
+const stopLimit = 5 * time.Second
+
+// Stop tears the server down, its TLS and BIN-RPC listeners included, and saves
+// what [Options.Persistence] keeps. A failed save is an error. It is safe to
+// call multiple times.
 func (s *Server) Stop() error {
 	s.mu.Lock()
 	if !s.running {
@@ -176,21 +181,35 @@ func (s *Server) Stop() error {
 	s.listener = nil
 	s.mu.Unlock()
 
-	s.releaseHeldCalls()
 	s.rpc.stopTimers()
+	// Saved before the wait, which can take longer than a caller that ends the
+	// process allows, and again after it, for the calls answered meanwhile.
+	_ = s.rpc.save()
+
+	ctx, cancel := context.WithTimeout(context.Background(), stopLimit)
+	defer cancel()
+	errs := make([]error, 3)
+	var wg sync.WaitGroup
+	wg.Go(func() { errs[0] = shutdown(ctx, srv) })
+	wg.Go(func() { errs[1] = s.stopTLS(ctx) })
+	wg.Go(func() { errs[2] = s.stopBINRPC(ctx) })
+	s.releaseHeldCalls()
+	wg.Wait()
 	s.rpc.stopDispatchers()
-	if err := s.rpc.saveRegistrations(); err != nil {
-		s.logger.Debug("ccu: save init registrations failed", "err", err)
-	}
-	if err := s.rpc.SaveParamsets(); err != nil {
-		s.logger.Debug("ccu: save paramsets failed", "err", err)
-	}
+	return errors.Join(append(errs, s.rpc.save())...)
+}
+
+// shutdown closes srv: gracefully until ctx ends, then with the connections
+// still open.
+func shutdown(ctx context.Context, srv *http.Server) error {
 	if srv == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	return srv.Shutdown(ctx)
+	err := srv.Shutdown(ctx)
+	if err != nil {
+		_ = srv.Close()
+	}
+	return err
 }
 
 // listenLocked binds addr and serves the XML-RPC surface on it. The

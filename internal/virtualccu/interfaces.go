@@ -6,8 +6,10 @@ package virtualccu
 import (
 	"fmt"
 	"net"
+	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"sukramj.dev/godevccu/internal/ccu"
@@ -40,7 +42,7 @@ type interfaceInstance struct {
 
 // startInterfaces builds and starts one listener per configured
 // interface. It returns the started instances in the CCU's listing
-// order; the caller stops them on failure.
+// order, on failure those started before it; the caller stops them.
 func (v *VirtualCCU) startInterfaces(version string) ([]*interfaceInstance, error) {
 	names := make([]string, 0, len(v.cfg.InterfacePorts))
 	for name := range v.cfg.InterfacePorts {
@@ -54,10 +56,7 @@ func (v *VirtualCCU) startInterfaces(version string) ([]*interfaceInstance, erro
 	for _, name := range names {
 		instance, err := v.startInterface(name, v.cfg.InterfacePorts[name], version)
 		if err != nil {
-			for _, started := range instances {
-				_ = started.server.Stop()
-			}
-			return nil, err
+			return instances, err
 		}
 		instances = append(instances, instance)
 	}
@@ -72,19 +71,25 @@ func (v *VirtualCCU) startInterface(name string, port int, version string) (*int
 	bindPort := max(port, 0)
 
 	rpcFns, err := ccu.NewRPCFunctions(ccu.Options{
-		Devices:         v.cfg.Devices,
-		Persistence:     v.cfg.Persistence,
-		Version:         version,
-		Logger:          v.logger,
-		OnSetValue:      v.cfg.OnSetValue,
-		InterfaceID:     name,
-		InterfaceFilter: name,
-		NormalizeData:   v.cfg.Realism.NormalizeData,
+		Devices:     v.cfg.Devices,
+		Persistence: v.cfg.Persistence,
+		// A file of its own: in a common one the instance that stops last
+		// would replace the state of all others. Earlier releases had one.
+		PersistencePath:     interfaceStatePath(name),
+		PersistenceFallback: hmconst.ParamsetsDB,
+		Version:             version,
+		Logger:              v.logger,
+		OnSetValue:          v.cfg.OnSetValue,
+		InterfaceID:         name,
+		InterfaceFilter:     name,
+		NormalizeData:       v.cfg.Realism.NormalizeData,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("virtualccu: interface %s: %w", name, err)
 	}
-	v.applyRealism(rpcFns)
+	if err := v.applyRealism(rpcFns); err != nil {
+		return nil, fmt.Errorf("virtualccu: interface %s: %w", name, err)
+	}
 
 	srv := ccu.NewServer(ccu.ServerConfig{
 		Address:     net.JoinHostPort(v.cfg.Host, strconv.Itoa(bindPort)),
@@ -109,6 +114,13 @@ func (v *VirtualCCU) startInterface(name string, port int, version string) (*int
 		}
 	}
 	return &interfaceInstance{name: name, server: srv, rpc: rpcFns, port: port}, nil
+}
+
+// interfaceStatePath is the state file of an interface's own instance, beside
+// the one of the shared endpoint: paramsets_db-HmIP-RF.json.
+func interfaceStatePath(name string) string {
+	ext := filepath.Ext(hmconst.ParamsetsDB)
+	return strings.TrimSuffix(hmconst.ParamsetsDB, ext) + "-" + name + ext
 }
 
 // tlsBindPort resolves the TLS port for a plaintext interface port,
@@ -156,7 +168,7 @@ func (v *VirtualCCU) interfaceInventory() []jsonrpc.InterfaceInfo {
 }
 
 // applyRealism switches on the opted-in behaviours of an RPC instance.
-func (v *VirtualCCU) applyRealism(rpcFns *ccu.RPCFunctions) {
+func (v *VirtualCCU) applyRealism(rpcFns *ccu.RPCFunctions) error {
 	// Before PersistInit: restored registrations are keyed by url
 	// under init semantics.
 	if v.cfg.Realism.InitSemantics {
@@ -181,7 +193,9 @@ func (v *VirtualCCU) applyRealism(rpcFns *ccu.RPCFunctions) {
 		rpcFns.EnableBatchEvents()
 	}
 	if v.cfg.Realism.PersistInit {
-		rpcFns.EnableInitPersistence()
+		if err := rpcFns.EnableInitPersistence(); err != nil {
+			return err
+		}
 	}
 	if v.cfg.Realism.Lifecycle {
 		rpcFns.EnableLifecycle(0)
@@ -189,6 +203,7 @@ func (v *VirtualCCU) applyRealism(rpcFns *ccu.RPCFunctions) {
 	if v.cfg.Realism.Ramps {
 		rpcFns.EnableRamps(0)
 	}
+	return nil
 }
 
 // applyServerRealism switches on the behaviours that live on the
@@ -206,15 +221,6 @@ func (v *VirtualCCU) applyServerRealism(srv *ccu.Server) {
 // reports "completed". Short enough for a test to await, long enough
 // that a client observes the running state at all.
 const backupCompletionDelay = 250 * time.Millisecond
-
-// stopInterfaces shuts every per-protocol listener down.
-func (v *VirtualCCU) stopInterfaces() {
-	for _, instance := range v.interfaces {
-		_ = instance.server.StopTLS()
-		_ = instance.server.Stop()
-	}
-	v.interfaces = nil
-}
 
 // startDiscovery brings the SSDP responder up, pointing at the web
 // API's UPnP description.

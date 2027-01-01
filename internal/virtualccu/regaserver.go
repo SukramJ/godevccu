@@ -74,7 +74,7 @@ func (v *VirtualCCU) startRegaScript() error {
 
 // newInterpreter wires the object model over the simulator's state.
 func (v *VirtualCCU) newInterpreter() *regavm.Interpreter {
-	var rpc = v.xmlrpc
+	rpc := v.xmlrpc
 	source := &regaSource{state: v.state}
 	if rpc != nil {
 		source.rpc = rpc.RPC()
@@ -153,16 +153,15 @@ func (v *VirtualCCU) RegaScriptAddr() net.Addr {
 	return v.regaScript.listener.Addr()
 }
 
-// stopRegaScript shuts the endpoint down.
-func (v *VirtualCCU) stopRegaScript() error {
-	server := v.regaScript
-	v.regaScript = nil
-	if server == nil || server.srv == nil {
-		return nil
-	}
+// stop shuts the endpoint down.
+func (server *regaServer) stop() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return server.srv.Shutdown(ctx)
+	err := server.srv.Shutdown(ctx)
+	if err != nil {
+		_ = server.srv.Close()
+	}
+	return err
 }
 
 // decodeLatin1 reads ISO-8859-1 bytes: every byte is the code point of

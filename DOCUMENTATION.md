@@ -711,7 +711,24 @@ type Config struct {
 
 When `Persistence=true`, all `paramsets` values are written to a
 JSON file (`paramsets_db.json` in the working directory) and reloaded
-on startup. The file is created automatically on first start.
+on startup. The file is created automatically on first start. With
+`InterfacePorts` every interface has a file of its own beside it, for
+example `paramsets_db-HmIP-RF.json`; the first time it takes its
+devices' values from `paramsets_db.json`. `PersistInit` keeps the
+registered clients in `<file>.init.json`.
+
+- The files are written by `Stop`, not before: a process that is killed
+  loses what changed since the start.
+- A file is replaced as a whole, so a save that fails leaves the former
+  state. `Stop` returns the error, and the command ends with status 1.
+- A file that is damaged, empty or not readable ends the start with an
+  error that names it, and stays as it is. Repair it, or remove it to
+  start afresh.
+- Two instances need two working directories; in one, the last to stop
+  wins.
+- Going back to an earlier release needs a copy of the files: v0.2.0 to
+  v0.4.0 replace a client list they cannot read, and no release before
+  the files per interface reads those.
 
 `PersistencePath` can currently only be set directly via
 `ccu.Options.PersistencePath` — the public-API field can be added

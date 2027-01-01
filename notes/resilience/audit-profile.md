@@ -52,14 +52,15 @@ points, the documentation does not state it yet and this decision counts.
   where the documentation names it, for example a renamed option.
 - **Way back:** only with a copy made before the update. An older release must not
   silently damage newer data. Ways back that are already documented stay valid.
-- **Power cut, full disk, missing peer:** not decided.
+- **Power cut, full disk, missing peer:** a clear error, and nothing damaged or half
+  written; the tool is then started again by hand.
 
 ## Dependencies
 
 | Needs | If it is gone at start | If it goes while running | Code |
 | --- | --- | --- | --- |
 | The configured ports | `Start` returns an error; port 0 on the command line lets the system choose | an interface that was suspended tries its port again 20 times, 50 ms apart | `internal/virtualccu/virtualccu.go`, `internal/ccu/restart.go` |
-| The persisted files, when switched on | created when missing; a file that cannot be read is skipped | written again at the stop | `internal/ccu/rpcfunctions.go`, `internal/ccu/initpersistence.go` |
+| The persisted files, when switched on | created when missing; a file that cannot be read ends the start with an error that names it | replaced at the stop; a failed save is an error of `Stop` | `internal/ccu/statefile.go` |
 | A registered client | not applicable | a transport failure ends its registration, a fault answer does not; a call is limited to 10 s over XML-RPC and 15 s over BIN-RPC | `internal/ccu/remote.go` |
 | UDP port 1900, with `Realism.Discovery` | logged as a warning, the start goes on | not stated | `startDiscovery` in `internal/virtualccu/` |
 
@@ -70,12 +71,12 @@ points, the documentation does not state it yet and this decision counts.
 | Restart with `Persistence` | the values are loaded again | `DOCUMENTATION.md`, "Persistence" |
 | Restart with `PersistInit` | the clients get events again without a new `init` | `internal/ccu/initpersistence.go`; CHANGELOG, 0.2.0 |
 | Restart without them | everything is forgotten | `internal/ccu/initpersistence.go` |
-| Stop on SIGINT or SIGTERM | servers are closed, each HTTP server within 5 s; a second `Stop` does nothing | `Stop` in `internal/virtualccu/`, `internal/ccu/server.go`, `internal/jsonrpc/server.go` |
+| Stop on SIGINT or SIGTERM | servers are closed at once, within 5 s in all; a second `Stop` does nothing | `Stop` in `internal/virtualccu/`, `internal/ccu/server.go`, `internal/jsonrpc/server.go` |
 | A simulated restart of one interface | the ports refuse connections, then the same ports serve again; device state stays, clients are forgotten or called again as asked | `internal/ccu/restart.go` |
 | A slow client | by default it holds up the `setValue` that caused the event; with `BatchEvents` it does not | `Realism.BatchEvents` in `internal/virtualccu/realism.go` |
-| Crash or kill | not stated | |
-| Full disk or a file that is damaged | not stated | |
-| Two instances in one working directory | not stated | |
+| Crash or kill | what changed since the start is lost, the former state stays | `DOCUMENTATION.md`, "Persistence" |
+| Full disk or a file that is damaged | a clear error, the file stays | `DOCUMENTATION.md`, "Persistence" |
+| Two instances in one working directory | not supported, the last to stop wins | `DOCUMENTATION.md`, "Persistence" |
 | Long running use | not stated | |
 
 ## Growth
@@ -85,8 +86,9 @@ points, the documentation does not state it yet and this decision counts.
 | Write log and callback log | 10,000 entries each, the oldest go first | `logCapacity` in `internal/ccu/logs.go` |
 | Events waiting for a client, with `BatchEvents` | 256, then new ones are dropped | `dispatchBufferSize` in `internal/ccu/dispatcher.go` |
 | ValueChange clients and their changes | 16 clients, 499 changes each, removed when they stop polling | `internal/valuechange/hub.go` |
-| Sessions | expire after 30 min without use; the number has no limit | `internal/session/session.go` |
+| Sessions | expire after 30 min without use; dropped at the next login | `internal/session/session.go` |
 | Event history of the fake box | 5,000 events or 5 min; 1,024 messages per reader, 16 streams | `pkg/litefake/fake.go`, `pkg/litefake/ring.go` |
+| Requests to the fake box | 10,000, the oldest go first | `maxCalls` in `pkg/litefake/fake.go` |
 | Registered clients | not stated | `internal/ccu/rpcfunctions.go` |
 
 ## Checks that already run
@@ -106,6 +108,7 @@ macOS once a week, and starts the built command only with `-version`.
 
 | Limit | Where it is recorded |
 | --- | --- |
+| The state is written at the stop only | `DOCUMENTATION.md`, "Persistence" |
 | Values and clients are kept only on request | README, `DOCUMENTATION.md`, "Persistence"; `Realism.PersistInit` |
 | `PersistencePath` cannot be set through the public API | `DOCUMENTATION.md`, "Persistence" |
 | By default events are sent one by one in the call that caused them | `internal/ccu/dispatcher.go` |
@@ -120,4 +123,4 @@ runs, I notice and repair.
 
 | # | Slice (event, process) | Files | Catalogue topics | Last audit |
 | --- | --- | --- | --- | --- |
-| 1 | Start, stop and restart of the simulator, also half of one, with the kept files | `internal/virtualccu/`, `internal/ccu/server.go`, `internal/ccu/restart.go`, `internal/ccu/initpersistence.go`, `SaveParamsets` and `loadParamsetsFromDisk` in `internal/ccu/rpcfunctions.go`, `pkg/litefake/fake.go`, `cmd/godevccu/` | A, C, D, F, I | |
+| 1 | Start, stop and restart of the simulator, also half of one, with the kept files | `internal/virtualccu/`, `internal/ccu/server.go`, `internal/ccu/restart.go`, `internal/ccu/initpersistence.go`, `SaveParamsets` and `loadParamsetsFromDisk` in `internal/ccu/rpcfunctions.go`, `pkg/litefake/fake.go`, `cmd/godevccu/` | A, C, D, F, I | 2027-01-01, on 822a6f6 |

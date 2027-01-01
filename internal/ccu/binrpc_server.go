@@ -4,6 +4,7 @@
 package ccu
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -68,7 +69,11 @@ func (s *Server) BINRPCLocalAddr() net.Addr {
 
 // StopBINRPC shuts the listener down and waits for in-flight handlers.
 // Safe to call when none was started.
-func (s *Server) StopBINRPC() error {
+func (s *Server) StopBINRPC() error { return s.stopBINRPC(context.Background()) }
+
+// stopBINRPC is [Server.StopBINRPC] that waits no longer than ctx: the
+// connections are closed by then, and a handler still at work ends by itself.
+func (s *Server) stopBINRPC(ctx context.Context) error {
 	s.binrpc.mu.Lock()
 	srv := s.binrpc.srv
 	s.binrpc.srv = nil
@@ -78,7 +83,16 @@ func (s *Server) StopBINRPC() error {
 	if srv == nil {
 		return nil
 	}
-	err := srv.Close()
-	s.binrpc.wg.Wait()
-	return err
+	done := make(chan error, 1)
+	go func() {
+		err := srv.Close()
+		s.binrpc.wg.Wait()
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return fmt.Errorf("ccu: bin-rpc stop: %w", ctx.Err())
+	}
 }

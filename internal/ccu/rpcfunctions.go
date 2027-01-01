@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"maps"
 	"math"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -171,6 +170,11 @@ type Options struct {
 	// PersistencePath is the file used when Persistence is true.
 	// Defaults to [hmconst.ParamsetsDB] in the working directory.
 	PersistencePath string
+
+	// PersistenceFallback is read when the file at PersistencePath does not
+	// exist yet: the values of this instance's own devices are taken from it
+	// once. Empty, nothing is.
+	PersistenceFallback string
 	// Version is the string returned by getVersion. When empty, it
 	// defaults to "godevccu-<Version>" (Homegear mode). CCU/OpenCCU
 	// callers override this with the real CCU firmware version.
@@ -266,8 +270,8 @@ func NewRPCFunctions(opts Options) (*RPCFunctions, error) {
 	}
 
 	if rpc.persistence {
-		if err := rpc.loadParamsetsFromDisk(); err != nil {
-			logger.Debug("ccu: persistence load skipped", "err", err)
+		if err := rpc.loadParamsetsFromDisk(opts.PersistenceFallback); err != nil {
+			return nil, err
 		}
 	}
 
@@ -291,6 +295,9 @@ func (r *RPCFunctions) Active() bool {
 func (r *RPCFunctions) SetActive(v bool) {
 	r.mu.Lock()
 	r.active = v
+	if v && r.dispatchers == nil {
+		r.dispatchers = make(map[string]*dispatcher)
+	}
 	r.mu.Unlock()
 }
 
@@ -1093,6 +1100,9 @@ func (r *RPCFunctions) dispatchEvent(target, interfaceID, address, valueKey stri
 			r.mu.Lock()
 			d := r.dispatcherFor(e.key, e.client)
 			r.mu.Unlock()
+			if d == nil {
+				continue
+			}
 			d.enqueue(pendingEvent{
 				interfaceID: e.interfaceID,
 				address:     addrUp,
@@ -1547,6 +1557,11 @@ func (r *RPCFunctions) ReportValueUsage(_, _ string, _ int) bool { return true }
 // Persistence
 // ─────────────────────────────────────────────────────────────────
 
+// save writes everything that is kept over a restart.
+func (r *RPCFunctions) save() error {
+	return errors.Join(r.saveRegistrations(), r.SaveParamsets())
+}
+
 // SaveParamsets writes the current paramset values to disk when
 // persistence is enabled.
 func (r *RPCFunctions) SaveParamsets() error {
@@ -1559,29 +1574,41 @@ func (r *RPCFunctions) SaveParamsets() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(r.persistencePath, data, 0o644) //nolint:gosec
+	return writeStateFile(r.persistencePath, data, 0o644)
 }
 
-func (r *RPCFunctions) loadParamsetsFromDisk() error {
-	raw, err := os.ReadFile(r.persistencePath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			// Initialise an empty file like pydevccu does.
-			return os.WriteFile(r.persistencePath, []byte("{}"), 0o644) //nolint:gosec
+// loadParamsetsFromDisk reads the values of an earlier run. Without a file it
+// writes one at once, as pydevccu does, with what fallback holds for the devices
+// of this instance: a path that cannot be written ends the start, not the stop.
+func (r *RPCFunctions) loadParamsetsFromDisk(fallback string) error {
+	var loaded map[string]map[string]map[string]any
+	path := r.persistencePath
+	found, err := readStateFile(path, &loaded)
+	if err == nil && !found && fallback != "" {
+		path = fallback
+		if found, err = readStateFile(path, &loaded); found {
+			r.mu.Lock()
+			maps.DeleteFunc(loaded, func(address string, _ map[string]map[string]any) bool {
+				_, own := r.deviceByAddress[strings.ToUpper(address)]
+				return !own
+			})
+			r.mu.Unlock()
 		}
-		return err
 	}
-	if len(raw) == 0 {
+	switch {
+	case err != nil:
+		return err
+	case found && loaded == nil:
+		return fmt.Errorf("ccu: %s is damaged; repair or remove it: no values", path)
+	case found:
+		r.mu.Lock()
+		r.paramsets = loaded
+		r.mu.Unlock()
+	}
+	if path == r.persistencePath && found {
 		return nil
 	}
-	var loaded map[string]map[string]map[string]any
-	if err := json.Unmarshal(raw, &loaded); err != nil {
-		return err
-	}
-	r.mu.Lock()
-	r.paramsets = loaded
-	r.mu.Unlock()
-	return nil
+	return r.SaveParamsets()
 }
 
 // ─────────────────────────────────────────────────────────────────
